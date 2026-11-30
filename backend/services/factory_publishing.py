@@ -109,6 +109,9 @@ def refresh_job(db, job):
     job.status, job.result = result.get("status", "failed"), _with_reservation(job, result)
     if job.status in {"prepared", "submitted", "failed"}:
         item = db.get(FactoryItem, job.item_id)
+        if job.action == 'publish' and job.status == 'submitted' and job.platform in {'douyin', 'kuaishou'}:
+            from services.factory_media_cleanup import FLAG
+            item.media = {**(item.media or {}), FLAG: True}
         packages = [dict(package) for package in item.packages or []]
         for package in packages:
             if package["platform"] != job.platform:

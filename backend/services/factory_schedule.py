@@ -626,4 +626,6 @@ def tick(db, config, now=None):
                 db.commit()
             continue
         advance_slot(db, slot, config, utc(now))
-    return {"production": production, "slots_checked": len(slots)}
+    from services.factory_media_cleanup import cleanup_published_media
+    return {"production": production, "slots_checked": len(slots),
+            "local_cleanup": cleanup_published_media(db)}

@@ -237,7 +237,7 @@ def download_package(item_id: str, platform: str, db: Session = Depends(get_db))
     if not item:
         raise HTTPException(404, "作品不存在")
     package = next((p for p in item.packages or [] if p["platform"] == platform), None)
-    if not package:
+    if not package or not package.get("path"):
         raise HTTPException(404, "平台素材包尚未就绪")
     path = Path(package["path"]).resolve()
     if not path.is_relative_to(FACTORY_DIR.resolve()) or not path.is_file():

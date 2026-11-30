@@ -130,7 +130,7 @@ def run_detail(db, run):
                 state = {**state, 'enabled': False, 'mode': 'archive', 'reason': '完整成片和文案已归档。'}
             can_publish = (publishing_enabled and state['enabled'] and effective_automation_enabled(platform)
                            and (platform != 'xiaohongshu' or current_config.auto_publish_xiaohongshu))
-            packages.append({**package, 'download_url': f"/api/factory/items/{item.id}/packages/{platform}",
+            packages.append({**package, 'download_url': f"/api/factory/items/{item.id}/packages/{platform}" if package.get('path') else None,
                 'automation': state, 'publishing_enabled': bool(can_publish), 'copy_url': storage_url(package.get('copy_path'))})
         publication = db.query(FactoryPublication).filter_by(item_id=item.id, platform="xiaohongshu").order_by(FactoryPublication.created_at.desc()).first()
         from services.factory_publishing import job_dict
@@ -151,6 +151,7 @@ def run_detail(db, run):
             "research_packet": item.brief.get("research_packet"),
             "scenes": content.get("scenes", []), "sources": content.get("sources", []),
             "review": item.review or {}, "media_quality": media.get("quality", {}),
+            "local_cleanup": media.get('local_cleanup'),
             "realistic_revision": revision_view,
             "archive_download_url": f"/api/factory/items/{item.id}/archive" if media.get("archive_path") else None,
             "video_url": storage_url(display_variant.get('video_path') or media.get("manual_master_path") or next((p["video_path"] for p in item.packages or [] if p.get("video_path")), media.get("video_path"))),
