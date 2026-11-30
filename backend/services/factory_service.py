@@ -387,7 +387,7 @@ def _save_item(item_id, **updates):
         db.commit()
 
 
-def _eligible_candidates(candidates, sources, visual_style, *, with_diagnostics=False):
+def _eligible_candidates(candidates, sources, visual_style, *, with_diagnostics=False, reported_news_ids=()):
     """Return eligible briefs; optionally also return per-candidate rejection data.
 
     Source IDs identify evidence pages. Asset IDs identify already verified
@@ -400,6 +400,7 @@ def _eligible_candidates(candidates, sources, visual_style, *, with_diagnostics=
             {"code": "candidates_not_list", "message": "candidates必须是数组"}]}]
         return ([], diagnostics) if with_diagnostics else []
     ids = {s["id"] for s in sources}
+    news_ids = {s["id"] for s in sources if s.get("kind") == "news" and s.get("published_at")}
     ready = {s["id"] for s in sources if s.get("visual_ready")}
     asset_sources, fingerprints = {}, {}
     for source in sources:
@@ -430,6 +431,10 @@ def _eligible_candidates(candidates, sources, visual_style, *, with_diagnostics=
                     "field": field, "ids": unknown, "source_id_hints": {i: asset_sources[i] for i in unknown if i in asset_sources},
                     "message": "只能引用已提供的source.id；视频asset.id留到剪辑分镜阶段"})
         if not reasons:
+            event_refs = set(refs) & news_ids
+            if event_refs and event_refs.issubset(reported_news_ids):
+                reasons.append({"code": "already_reported_news", "ids": sorted(event_refs),
+                                "message": "这组事件原文已用于完成作品。请换题，或引用能证实新进展的带日期原文。"})
             referenced = set(refs) | set(visuals)
             verified = set().union(*(fingerprints[i] for i in referenced))
             paper = candidate_editor(candidate, sources) == 'producer2'
@@ -470,6 +475,7 @@ def _make_plan(run_id):
         platform = slot.platforms[0] if slot and len(slot.platforms) == 1 else 'douyin'
         breaking_source = run.settings_snapshot.get('breaking_news_source_id')
         kind = run.settings_snapshot.get('production_kind', 'daily')
+        reported_news_ids = covered_sources if run.trigger == 'release_clock' and kind == 'daily' and not breaking_source else set()
         zone = run.settings_snapshot.get('timezone', 'Asia/Shanghai')
         day = run.settings_snapshot.get('production_day') or local_day(run.created_at, zone)
         space_target = editorial_policy()['production']['space_focus_per_platform'].get(platform, 0)
@@ -717,10 +723,19 @@ def _make_plan(run_id):
         if run.trigger == 'release_clock':
             assignment["coverage_instruction"] += " 本次是按时段制作一条，优先从北京时间开工当天及近期的原始消息选题，按这次的岗位配额给候选，结合已有作品去重。"
             assignment["source_id_contract"] += " 先找已核验、匹配本岗位且未制作的可用选题。若当日热点没有足量画面，把它单独记入待补素材，同轮改选已有真实画面的近期科技题，不要让所有候选都依赖缺画面的新闻。"
+        if reported_news_ids:
+            assignment["reported_news_source_ids"] = sorted(
+                s["id"] for s in usable if s.get("kind") == "news" and s["id"] in reported_news_ids
+            )
+            assignment["source_id_contract"] += (
+                "已经报道的事件资料可作背景。若选题是该事件的后续，source_ids须同时引用能证实新进展的带日期原文。"
+            )
         for attempt in range(2):
             research = call_agent(run_id, "researcher", assignment, max_tokens=max(3500, (target + 2) * 550))
             raw_candidates = research.get("candidates") if isinstance(research, dict) else None
-            candidates, diagnostics = _eligible_candidates(raw_candidates, usable, visual_style, with_diagnostics=True)
+            candidates, diagnostics = _eligible_candidates(
+                raw_candidates, usable, visual_style, with_diagnostics=True, reported_news_ids=reported_news_ids,
+            )
             if breaking_source:
                 candidates = [c for c in candidates if breaking_source in c['source_ids']]
             counts = {owner: sum(candidate_editor(c, usable) == owner for c in candidates) for owner in (quotas or {})}
@@ -1105,7 +1120,11 @@ def _plan_edit(run_id, content, assets, visual_style, owner="producer", timing=N
         arrangement = call_agent(run_id, owner, {"content": editor_content, "visual_style": visual_style,
             "available_assets": available, "editorial_feedback": feedback,
             **({"actual_speech_duration": timing['duration'], "actual_subtitle_cues": timing['cues'],
-                "timing_instruction": "按真实口播时间给每段选择足量、不重复的源时间窗；一个叙事段可选多条相关素材。全片累计不能超用某一素材，后面的段落也须留足。可以拆分或合并叙事段，但口播必须原样完整覆盖，不能用无关画面补数。"} if timing else {})}, max_tokens=6500,
+                "timing_instruction": (
+                    "按真实口播时间拆段，每段至少2秒，须原样覆盖完整口播。选择足量且不重复的源时间窗，给后段留足预算。"
+                    "同一段的素材必须都能配该段口播和标注，剪辑器可能调整素材顺序；"
+                    "如先讲真机再讲仿真，按对应口播分别锚定两段。仿真、倍速和实测标签只放在有对应证据的段落。"
+                )} if timing else {})}, max_tokens=6500,
             work_kind="rework" if feedback or prior_edit else "initial")
         scenes = arrangement.get("scenes", [])
         try:

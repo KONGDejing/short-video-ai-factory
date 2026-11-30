@@ -34,6 +34,24 @@ def test_direct_demo_does_not_require_auxiliary_visual_reason():
     assert diagnostics[0]['reasons'][0]['code'] == 'missing_visual_support_reason'
 
 
+def test_already_reported_news_needs_new_fact_source_for_followup():
+    flight = source("flight", kind="news", published_at="2026-11-14", visual_ready=True)
+    update = source("update", kind="news", published_at="2026-11-29")
+    background = source("archive", visual_ready=True)
+    repeated = {"title": "星舰回塔后怎么了", "source_ids": ["flight", "archive"]}
+    updated = {"title": "星舰发布飞行调查结果", "source_ids": ["flight", "update"]}
+    evergreen = {"title": "归档演示讲解", "source_ids": ["archive"]}
+
+    candidates, diagnostics = service._eligible_candidates(
+        [repeated, updated, evergreen], [flight, update, background], "tech_montage",
+        with_diagnostics=True, reported_news_ids={"flight", "archive"},
+    )
+
+    assert candidates == [updated, evergreen]
+    assert diagnostics[0]["reasons"][0]["code"] == "already_reported_news"
+    assert diagnostics[0]["reasons"][0]["ids"] == ["flight"]
+
+
 def test_normal_intake_keeps_catalogue_tail_and_prioritizes_dated_model_news(monkeypatch):
     now = datetime(2026, 11, 11, tzinfo=timezone.utc)
     news = [source(f"news-{i}", kind="news", published_at=now.isoformat()) for i in range(8)]
