@@ -355,6 +355,29 @@ def _payload(platform, action, payload):
     return result
 
 
+REPLACEMENT_MANAGE_PAGES = {
+    'douyin': 'https://creator.douyin.com/creator-micro/content/manage',
+    'kuaishou': 'https://cp.kuaishou.com/article/manage/video',
+}
+
+
+def _valid_withdrawal_evidence(platform, evidence):
+    if (platform not in REPLACEMENT_MANAGE_PAGES or not isinstance(evidence, dict)
+            or evidence.get('platform') != platform or evidence.get('url') != REPLACEMENT_MANAGE_PAGES[platform]
+            or not all(isinstance(evidence.get(key), str) and evidence[key].strip()
+                       for key in ('item_id', 'title', 'checked_at', 'old_receipt_id'))):
+        return False
+    return (evidence.get('type'), evidence.get('visibility')) in (
+        ('official_visibility', 'private'), ('official_removal', 'removed'),
+    )
+
+
+def replacement_withdrawal_confirmed(platform, item_id, authorization):
+    proof = authorization.get('official_withdrawal')
+    return (authorization.get('owner_confirmed_withdrawn') is True
+            or (_valid_withdrawal_evidence(platform, proof) and proof['item_id'] == item_id))
+
+
 def _submission_key(platform, payload):
     """A new ledger key requires explicit owner-confirmed withdrawal of the old work."""
     item_id = payload['item_id']
@@ -365,9 +388,9 @@ def _submission_key(platform, payload):
         return item_id
     previous = _ledger(platform).get(item_id, {})
     authorization = previous.get('replacement_authorization') or {}
-    if (platform != 'douyin' or previous.get('status') != 'submitted'
+    if (platform not in REPLACEMENT_MANAGE_PAGES or previous.get('status') != 'submitted'
             or not _valid_evidence(platform, previous.get('evidence'))
-            or authorization.get('owner_confirmed_withdrawn') is not True
+            or not replacement_withdrawal_confirmed(platform, item_id, authorization)
             or authorization.get('submission_revision') != revision):
         raise ValueError('旧作尚无本人确认撤下的重发授权，禁止重复提交')
     if payload.get('video_path'):

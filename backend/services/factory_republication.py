@@ -12,13 +12,15 @@ from services.factory_montage import validate_publication_media
 
 
 def schedule_owner_confirmed_replacement(db, item_id, media, variant, due_at, *,
-                                        owner_confirmed_withdrawn=False, confirmation=''):
-    """Operator-only action after a real owner statement, never an automatic retry.
+                                        owner_confirmed_withdrawn=False, confirmation='', official_withdrawal=None):
+    """Operator-only action after owner authorization and an observed withdrawal.
 
     Same original and release slot; a revision gets its own connector ledger key.
     There is no deletion, login bypass, new daily original, or receipt erasure.
     """
-    if owner_confirmed_withdrawn is not True or not confirmation.strip():
+    platform = variant.get('platform')
+    observed = connector._valid_withdrawal_evidence(platform, official_withdrawal)
+    if not confirmation.strip() or (owner_confirmed_withdrawn is not True and not observed):
         raise ValueError('需要账号本人明确确认已撤下旧作，不能自动重试')
     now = datetime.now(timezone.utc)
     if due_at.tzinfo is None or due_at <= now:
@@ -30,38 +32,52 @@ def schedule_owner_confirmed_replacement(db, item_id, media, variant, due_at, *,
         raise ValueError('本次仅允许在同日原排期内替换，不自动跨日重发')
     if item.media.get('submission_revision'):
         raise ValueError('本条已有独立重发版本，请查看现有排期与回执，不重复安排')
-    if variant.get('platform') != 'douyin':
-        raise ValueError('本次替换仅针对抖音')
-    require_owner_attribution(variant)
+    if platform not in connector.REPLACEMENT_MANAGE_PAGES:
+        raise ValueError('本次替换仅针对抖音和快手')
+    if platform == 'douyin':
+        require_owner_attribution(variant)
     require_caption_safety(media, variant)
     validate_publication_media(media)
-    publishing.require_automation('douyin')
+    publishing.require_automation(platform)
     publishing.LOCK_DIRECTORY.mkdir(mode=0o700, exist_ok=True)
-    with (publishing.LOCK_DIRECTORY / 'publication-douyin.lock').open('a') as lock:
+    with (publishing.LOCK_DIRECTORY / f'publication-{platform}.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        jobs = db.query(FactoryPublication).filter_by(item_id=item_id, platform='douyin').all()
+        jobs = db.query(FactoryPublication).filter_by(item_id=item_id, platform=platform).all()
         old_publish = next((j for j in jobs if j.action == 'publish'), None)
         if (not old_publish or old_publish.status != 'submitted'
-                or not publishing._valid_evidence('douyin', old_publish.result.get('evidence'))):
+                or not publishing._valid_evidence(platform, old_publish.result.get('evidence'))):
             raise ValueError('旧提交缺少有效回执，保留原记录等待核对')
-        if db.query(FactoryPublication).filter(FactoryPublication.platform == 'douyin',
+        old_package = next(p for p in item.packages if p['platform'] == platform)
+        if observed and (official_withdrawal['item_id'] != item_id
+                         or official_withdrawal['old_receipt_id'] != old_publish.id
+                         or official_withdrawal['title'] != old_package.get('title')):
+            raise ValueError('官方下架记录与旧投稿不一致，未安排重发')
+        if db.query(FactoryPublication).filter(FactoryPublication.platform == platform,
                 FactoryPublication.status.in_(['queued', 'running'])).first():
-            raise ValueError('抖音正在操作其他任务，请待当前操作结束后安排替换')
-        held = connector.connection_state('douyin').get('prepared_item_id')
+            raise ValueError('平台正在操作其他任务，请待当前操作结束后安排替换')
+        held = connector.connection_state(platform).get('prepared_item_id')
         if held:
-            raise ValueError('抖音仍有已上传表单，不能覆盖；请先完成原任务')
+            raise ValueError('平台仍有已上传表单，不能覆盖；请先完成原任务')
         slot = db.query(FactoryRelease).filter_by(item_id=item_id).one()
-        guard_publication(db, item, 'douyin', 'prepare')
-        ledger = connector._ledger('douyin')
+        if slot.platforms != [platform]:
+            raise ValueError('平台与待替换的发行记录不一致')
+        origin = item.brief.get('origin_item_id')
+        crosspost = db.get(FactoryWorkOrder, f'owner-crosspost:douyin:{origin}') if platform == 'douyin' and origin else None
+        if crosspost and crosspost.status == 'completed' and crosspost.evidence.get('destination_item_id') == item_id:
+            crosspost.status = 'authorized'
+        guard_publication(db, item, platform, 'prepare')
+        ledger = connector._ledger(platform)
         previous = ledger.get(item_id, {})
         if (previous.get('status') != 'submitted'
                 or previous.get('evidence') != old_publish.result.get('evidence')):
             raise ValueError('连接器旧回执与发布记录不一致，未安排重发')
-        authorization = {'owner_confirmed_withdrawn': True, 'confirmation': confirmation.strip(),
+        authorization = {'owner_confirmed_withdrawn': owner_confirmed_withdrawn is True, 'confirmation': confirmation.strip(),
                          'confirmed_at': now.isoformat(), 'submission_revision': 1,
                          'replacement_sha256': variant['delivery_quality']['delivery_sha256']}
+        if observed:
+            authorization['official_withdrawal'] = deepcopy(official_withdrawal)
         original = {'media': deepcopy(item.media),
-                    'package': deepcopy(next(p for p in item.packages if p['platform'] == 'douyin')),
+                    'package': deepcopy(old_package),
                     'release': {'due_at': slot.due_at.isoformat(), 'status': slot.status,
                                 'results': deepcopy(slot.results)}, 'authorization': authorization}
         for job in jobs:
@@ -75,7 +91,7 @@ def schedule_owner_confirmed_replacement(db, item_id, media, variant, due_at, *,
         replacement = {**deepcopy(variant), 'status': 'package_ready', 'published': False}
         for key in ('publication_job_id', 'submission_evidence', 'publication_error'):
             replacement.pop(key, None)
-        item.packages = [replacement if p['platform'] == 'douyin' else p for p in item.packages]
+        item.packages = [replacement if p['platform'] == platform else p for p in item.packages]
         slot.due_at = due_at.astimezone(timezone.utc).replace(tzinfo=None)
         slot.jitter_seconds = int((slot.due_at-(slot.nominal_at or slot.due_at)).total_seconds())
         slot.status = 'scheduled'
@@ -86,12 +102,12 @@ def schedule_owner_confirmed_replacement(db, item_id, media, variant, due_at, *,
             work.status = 'in_progress'
             work.evidence = {**work.evidence, **authorization, 'scheduled_at': due_at.isoformat()}
         db.add(FactoryEvent(run_id=item.run_id, agent_id='publisher', stage='owner_replacement',
-            status='completed', message='账号本人确认手动撤下旧作，修正版已重新排期；旧文件及回执保留。',
+            status='completed', message='旧作停止公开展示，修正版已重新排期；旧文件及回执保留。',
             detail={'item_id': item_id, 'due_at': due_at.isoformat(), **authorization}))
         # Authorization alone never sends a command. A crash before DB commit
         # retains the old canonical jobs, which still prevent another submit.
         previous = {**previous, 'replacement_authorization': authorization}
-        connector._write(connector.platform_directory('douyin') / 'submissions.json',
+        connector._write(connector.platform_directory(platform) / 'submissions.json',
                          {**ledger, item_id: previous})
         db.commit()
         return slot
@@ -146,7 +162,8 @@ def replace_unsubmitted_owner_voice(db, item_id, media, variant, *, owner_approv
         if revision:
             original=ledger.get(item_id,{})
             auth=original.get('replacement_authorization') or {}
-            if auth.get('owner_confirmed_withdrawn') is not True or auth.get('submission_revision')!=revision:
+            if (not connector.replacement_withdrawal_confirmed('douyin', item_id, auth)
+                    or auth.get('submission_revision') != revision):
                 raise ValueError('撤下旧作的重发授权不完整，未替换')
             auth={**auth,'previous_replacement_sha256':auth.get('replacement_sha256'),
                   'replacement_sha256':variant['delivery_quality']['delivery_sha256'],
