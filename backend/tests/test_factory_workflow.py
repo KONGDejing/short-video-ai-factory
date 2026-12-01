@@ -425,6 +425,36 @@ def _package_media(directory):
     return media
 
 
+def test_event_headline_is_reviewed_and_reused_on_the_cover_and_platform(isolated_factory, monkeypatch, tmp_path):
+    title = "Genie 4展示实时生成场景"
+    script = {"title": title, "script": "官方演示展示了场景随交互变化的过程。" * 6,
+              "source_ids": [SOURCE["id"]]}
+    platforms = ["douyin", "kuaishou"]
+    run_id, item_id = _seed_item(isolated_factory, media=_package_media(tmp_path / "master"))
+    with isolated_factory() as db:
+        run = db.get(FactoryRun, run_id)
+        run.settings_snapshot = {**run.settings_snapshot, "event_headline_required": True, "platforms": platforms}
+        db.commit()
+    question = "Genie 4为什么会变换场景"
+    model = Mock(side_effect=[
+        {**script, "title": question}, script, {"approved": True, "score": 90},
+        {"platforms": [{"platform": platform, "title": question, "caption": "来看官方演示。", "tags": ["AI"]}
+                       for platform in platforms]},
+    ])
+    monkeypatch.setattr(factory_service, "call_agent", model)
+
+    factory_service._write_and_review(run_id, item_id)
+    factory_service._package(run_id, item_id)
+
+    assert "改成明确陈述" in model.call_args_list[1].args[2]["review_feedback"]["reason"]
+    assert model.call_args_list[2].args[2]["script"]["title"] == title
+    with isolated_factory() as db:
+        packages = db.get(FactoryItem, item_id).packages
+        assert {p["platform"] for p in packages} == set(platforms)
+        assert all(p["title"] == p["manual_handoff"]["title"] == p["cover_design"]["text_rendered"] == title
+                   for p in packages)
+
+
 @pytest.mark.parametrize("single_platform", [False, True])
 def test_archives_contain_manual_handoff_and_only_target_assigned_platform(isolated_factory, monkeypatch, single_platform):
     from services.factory_handoff import HANDOFF_VERSION

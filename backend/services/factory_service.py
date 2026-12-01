@@ -14,7 +14,9 @@ from models.factory import FactoryConfig, FactoryRun, FactoryItem, FactoryEvent,
 from agents.registry import AGENTS, AGENT_MAP, PLATFORMS
 from services.factory_llm import call_agent, RunCancelled, ModelServiceUnavailable
 from services.factory_resources import MemoryPressure, ensure_memory_available
-from services.factory_editorial import STRATEGY, validate_editorial_scenes, validate_follow_prompt
+from services.factory_editorial import (
+    EVENT_HEADLINE_INSTRUCTION, STRATEGY, validate_editorial_scenes, validate_event_headline, validate_follow_prompt,
+)
 from services.factory_team import assign_editors, editor_id, editor_quotas, validate_editor_plan, candidate_editor
 from services.factory_editorial_policy import (
     POLICY, SPACE_TOPIC_PATTERN, editor_profile, editorial_policy, is_space_story, people_context,
@@ -259,6 +261,7 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
         config['breaking_news_key'] = breaking_order.key
         config['breaking_news_source_id'] = breaking_order.evidence['source']['id']
     config['production_kind'] = production_kind
+    config['event_headline_required'] = production_kind != 'weekly_papers'
     if not queue_available():
         raise RuntimeError("Redis 任务队列暂不可写，等待服务恢复")
     if db.query(FactoryRun).filter_by(status="paused_memory").first():
@@ -512,8 +515,12 @@ def _make_plan(run_id):
         check_cancel(run_id)
         emit(run_id, "researcher", "researching", "正在采集 AI 官方资料，保存来源和发布时间")
         from services.factory_research import collect_sources
-        space_intake = {"prefer_space": True, "covered_sources": covered_sources} if space_focus_due else {}
-        research = collect_sources(limit=min(24, max(10, target * 3) + automatic_retries * 4), **space_intake)
+        intake = {"prefer_space": True} if space_focus_due else {}
+        if space_focus_due or hot_topics:
+            intake["covered_sources"] = covered_sources
+        if hot_topics:
+            intake["hot_topics"] = hot_topics
+        research = collect_sources(limit=min(24, max(10, target * 3) + automatic_retries * 4), **intake)
         sources = research["sources"]
         from services.factory_newsroom import collect_newsroom_sources
         emit(run_id, "researcher3", "newsroom_intake", "小探3正在核对海外人物及14家核心科技公司的新闻原文，按40位海外/10位国内观察池找事件")
@@ -535,6 +542,10 @@ def _make_plan(run_id):
              'warning', {'events': major_events, 'instruction': '必须逐项交代选用、待核查或待补画面原因，不能因没有视频而静默漏报'})
     news_first = run.settings_snapshot.get('news_first') and kind != 'weekly_papers'
     recent_ids = set(recent_news_sources({'freshness': 'news', 'source_ids': [s['id'] for s in sources]}, sources, day, zone)) if news_first else set()
+    uncovered_recent_ids = recent_ids - covered_sources
+    hot_sources = {source['id']: matched for source in sources
+                   if hot_topics and source['id'] in uncovered_recent_ids
+                   and (matched := match_topic(hot_topics, [source.get('title')]))}
     priority_ids = set(priority_news_sources({'freshness': 'news', 'source_ids': list(recent_ids)},
                                             sources, day, zone)) - covered_sources
     space_source_ids = {s['id'] for s in sources if s.get('kind') in {'news', 'evergreen'}
@@ -571,6 +582,7 @@ def _make_plan(run_id):
                     source["visual_preflight"]["reason"] = "editor_has_no_quota"
                 else:
                     buckets[owner].append((source['id'] != breaking_source, source['id'] in deprioritized_sources,
+                                           source['id'] not in hot_sources,
                                            source['id'] not in priority_ids,
                                            space_focus_due and source['id'] not in space_source_ids,
                                            source['id'] not in recent_ids,
@@ -730,7 +742,10 @@ def _make_plan(run_id):
             assignment['breaking_news_instruction'] = '本轮只做指定突发事件，source_ids必须包含其原文ID。给出有清楚证据和可用画面的独立叙事角度。相关资料只补背景，素材不足就报告缺口。'
         if hot_topics:
             assignment['douyin_hot_topics'] = hot_topics
-            assignment['douyin_hot_topic_instruction'] = '今天优先安排一条与抖音官方话题相关的作品。榜单仅是选题线索：候选仍需独立、近期的新闻原文和足量相关实拍；没有合格题材时用正常选题。'
+            assignment['douyin_hot_topics_by_source'] = hot_sources
+            assignment['douyin_hot_topic_instruction'] = '优先从官方热榜与新闻原文指向的同一事件提出候选，标题直接写已证实的变化。榜单只提供热度线索，仍需原文与对应画面。遇到无关话题或缺少证据，选择其他有可靠来源的近期科技新闻。'
+        if run.settings_snapshot.get('event_headline_required'):
+            assignment['title_instruction'] = EVENT_HEADLINE_INSTRUCTION
         if run.trigger == 'release_clock':
             assignment["coverage_instruction"] += " 本次是按时段制作一条，优先从北京时间开工当天及近期的原始消息选题，按这次的岗位配额给候选，结合已有作品去重。"
             assignment["source_id_contract"] += " 先找已核验、匹配本岗位且未制作的可用选题。若当日热点没有足量画面，把它单独记入待补素材，同轮改选已有真实画面的近期科技题，不要让所有候选都依赖缺画面的新闻。"
@@ -821,7 +836,8 @@ def _make_plan(run_id):
                           source_titles[ref] for ref in news_candidates[index] if ref in source_titles)]))}
 
     def editorial_rank(index):
-        return (index not in hot_candidates, index not in priority_candidates, index not in space_candidates, index not in news_candidates,
+        return (hot_candidates[index]['rank'] if index in hot_candidates else float('inf'),
+                index not in priority_candidates, index not in space_candidates, index not in news_candidates,
                 not boosted_topics or topic(candidates[index]) not in boosted_topics)
 
     if plan.get('material_shortfall') and available and len(available) == target:
@@ -926,6 +942,7 @@ def _write_and_review(run_id, item_id):
         max_revisions, revisions = run.settings_snapshot.get("max_revisions", 1), item.revisions
         engagement_required = run.settings_snapshot.get("engagement_required", False)
         director_hook_required = run.settings_snapshot.get("director_hook_required", False)
+        event_headline_required = run.settings_snapshot.get("event_headline_required", False)
         owner = editor_id(item)
         target_duration = run.settings_snapshot.get("target_duration_seconds")
         calibrated_characters = brief.get("target_script_characters")
@@ -962,11 +979,17 @@ def _write_and_review(run_id, item_id):
         # Character count is an estimate; the actual audio remains subject to
         # target +/- 15 seconds. Do not discard a usable draft over five letters.
         minimum, maximum = round(calibrated_characters * .90), round(calibrated_characters * 1.10)
+    title_instructions = {"title_instruction": EVENT_HEADLINE_INSTRUCTION} if event_headline_required else {}
+    review_scope = ("只审核口播事实、证据、开场兑现与关注理由；scenes为内容提纲。"
+                    "原文用页、高亮与镜头去重留给后续独立剪辑审核，不能因尚未完成剪辑而拒绝口播。")
+    if event_headline_required:
+        review_scope += "同时核对陈述标题中的事件与结果是否由本期所引原文支持。"
     for attempt in range(revisions, max_revisions + 1):
         check_cancel(run_id)
         _save_item(item_id, status="writing", revisions=attempt, error=None)
         emit(run_id, "writer", "writing", f"{'修改' if prior else '撰写'}脚本：{brief['title']}")
         content = call_agent(run_id, "writer", {"brief": brief, "sources": sources, "previous_script": prior,
+            **title_instructions,
             "review_feedback": feedback, "strategy": STRATEGY, "editor_profile": editor_profile(owner), "recent_follow_prompts": recent_prompts,
             "target_duration_seconds": target_duration,
             "script_characters_range": [minimum, maximum],
@@ -979,6 +1002,9 @@ def _write_and_review(run_id, item_id):
                 raise ValueError(f"本次script实测{actual}字符，必须为{minimum}–{maximum}字符；按目标时长讲清背景、例子、原理与边界，不要仅返回提纲")
             if not isinstance(content.get("title"), str) or not content["title"].strip():
                 raise ValueError("文案缺少标题")
+            if event_headline_required:
+                content["title"] = validate_event_headline(content["title"])
+                content["event_headline"] = True
             _sources_for(content.get("source_ids", []), sources)
             breaking_id = run.settings_snapshot.get('breaking_news_source_id')
             if breaking_id and breaking_id not in content['source_ids']:
@@ -1015,7 +1041,7 @@ def _write_and_review(run_id, item_id):
         emit(run_id, "writer", "writing", f"脚本已提交：{content['title']}", "completed")
         emit(run_id, "reviewer", "reviewing", f"独立核对文案事实与出处：{content['title']}")
         review = call_agent(run_id, "reviewer", {"task_mode": "script_review", "script": content, "sources": sources,
-            "review_scope": "只审核口播事实、证据、开场兑现与关注理由；scenes为内容提纲。原文用页、高亮与镜头去重留给后续独立剪辑审核，不能因尚未完成剪辑而拒绝口播。"}, work_kind="rework" if prior else "initial")
+            "review_scope": review_scope}, work_kind="rework" if prior else "initial")
         score = review.get("score", 0)
         approved = review.get("approved") is True and type(score) in (int, float) and score >= 80
         review["approved"] = approved
@@ -1387,6 +1413,9 @@ def _package(run_id, item_id):
     with SessionLocal() as db:
         item, run = db.get(FactoryItem, item_id), db.get(FactoryRun, run_id)
         content, media, existing = item.content, item.media, item.packages or []
+        event_title = (validate_event_headline(content["title"])
+                       if run.settings_snapshot.get("event_headline_required") and content.get("event_headline") is True
+                       else None)
         caption_safe_version = (media.get('quality') or {}).get('caption_safe_area_version', 0)
         cyberpunk = (media.get('quality') or {}).get('presentation_style') in CYBERPUNK_STYLES
         video_filename = safe_filename(content["title"], ".mp4")
@@ -1477,6 +1506,7 @@ def _package(run_id, item_id):
         publication_content = {k: content[k] for k in ("title", "script", "hook", "follow_prompt", "follow_value", "sources", "engagement_plan", "platform_style") if k in content}
         adapted = call_agent(run_id, "publisher", {"content": publication_content, "platforms": platforms,
             "platform_styles": {p: platform_style(p, shared=shared) for p in platforms},
+            **({"title_instruction": "各平台title与封面沿用已核验的content.title，话题只选与本期事件相关的内容。"} if event_title else {}),
             "delivery_mode": ("weekly_paper_manual_only" if run.settings_snapshot.get("production_kind") == "weekly_papers" else "scheduled_platform_with_full_archive") if new_distribution else "manual", "instruction": "只能重组本条已审核口播的事实；完整交付manual_handoff字段。不要增加未实测结论，不假冒观众留言。"}, max_tokens=6000 if new_distribution else 3000,
                              work_kind="rework" if existing else "initial")
         variants = adapted.get("platforms", [])
@@ -1495,7 +1525,9 @@ def _package(run_id, item_id):
         if old and (platform in held_platforms or (current_package(old) and current_handoff(old))):
             packages.append(old)
             continue
-        if not isinstance(variant.get("title"), str) or not variant["title"].strip():
+        if event_title:
+            variant = {**variant, "title": event_title}
+        elif not isinstance(variant.get("title"), str) or not variant["title"].strip():
             raise ValueError("平台版本缺少标题")
         if platform=='douyin':
             from services.factory_short_caption import compact_douyin_caption

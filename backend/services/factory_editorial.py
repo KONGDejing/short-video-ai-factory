@@ -2,6 +2,28 @@
 import re
 
 
+EVENT_HEADLINE_LIMIT = 20
+EVENT_HEADLINE_INSTRUCTION = (
+    f"日常科技短视频标题最多{EVENT_HEADLINE_LIMIT}个字符，采用陈述句。"
+    "把具体人物、公司、产品或任务放前面，直接写已证实的动作、变化或结果。"
+    "根据事实选用快讯、现场、结果或影响角度，句式自然轮换。开场钩子与正文可以提问。"
+    "标题不能用问号、套话、猜测或未经证实的热度；匹配官方热点时写清同一事件。"
+)
+_TITLE_QUESTION = re.compile(
+    r"[？?]|为什么|为何|为啥|怎么|如何|是不是|能否|能不能|会不会|要不要|"
+    r"谁来|谁在|谁能|谁说了算|算不算|(?:什么|吗|呢)[。！!…]*$"
+)
+
+
+def validate_event_headline(value):
+    title = value.strip() if isinstance(value, str) else ""
+    if not title or len(title) > EVENT_HEADLINE_LIMIT or "\n" in title or "\r" in title:
+        raise ValueError(f"标题需要一行文字，最多{EVENT_HEADLINE_LIMIT}个字符")
+    if _TITLE_QUESTION.search(title):
+        raise ValueError("标题请改成明确陈述，写清具体对象和已发生的动作或结果。开场口播可以提问")
+    return title
+
+
 STRATEGY = {
     "objective": "打造有辨识度的 AI 个人IP，持续增长真实关注者",
     "positioning": "AI热点解读者",

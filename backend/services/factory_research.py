@@ -328,7 +328,7 @@ def _load_daily_papers(now):
         return [], f"AI论文发现源暂不可用（{type(exc).__name__}）；不编造热门论文"
 
 
-def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=()) -> dict:
+def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), hot_topics=()) -> dict:
     """Return official source excerpts and transparent acquisition warnings.
 
     Output is ``{"sources": [...], "warnings": [...]}``. Source fields are
@@ -441,8 +441,17 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=()) 
     paper_count = min(len(papers), max(0, discovery_slots // 2))
     # Search model evolution actively each day, even when robot news is newer.
     recent.sort(key=lambda row: (not is_major_event(row), not bool(model_pattern.search(row.get("title", "")))))
+    selected = []
+    if hot_topics and discovery_slots:
+        from services.factory_douyin_topics import match_topic
+        matches = [(topic['rank'], row) for row in recent
+                   if hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources
+                   and (topic := match_topic(hot_topics, [row.get('title')]))]
+        if matches:
+            selected.append(min(matches, key=lambda match: match[0])[1])
     # Major dated company events must not lose all slots to papers/models.
-    selected = [row for row in recent if is_major_event(row)][:min(2, discovery_slots)]
+    selected.extend([row for row in recent if row not in selected and is_major_event(row)]
+                    [:min(2, discovery_slots - len(selected))])
     if prefer_space:
         # Reserve a small portion of the existing intake budget for space.
         fresh_space = [row for row in recent if row["kind"] == "news" and row not in selected

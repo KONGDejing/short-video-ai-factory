@@ -78,6 +78,22 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["sources"], [])
         self.assertTrue(result["warnings"])
 
+    def test_ranked_topic_prioritizes_a_matching_official_source_within_the_intake_budget(self):
+        title = "谷歌发布新一代世界模型"
+        release = {"url": "https://blog.google/world-model/", "title": title,
+                   "kind": "news", "published_at": "2026-11-08T00:00:00Z"}
+        other = {**release, "url": "https://openai.com/news/new-model/",
+                 "title": "OpenAI introduces a new model", "published_at": "2026-11-09T00:00:00Z"}
+        board = [{"rank": 1, "title": "无关体育热点"}, {"rank": 4, "title": title}]
+        with (patch.object(research, "FEED_URLS", ["fixture-feed"]),
+              patch.object(research, "_load_feed", return_value=([other, release], None)),
+              patch.object(research, "_load_daily_papers", return_value=([], None)),
+              patch.object(research, "_fetch_url", side_effect=RuntimeError("fixture index unavailable")),
+              patch.object(research, "_load_source", side_effect=lambda row: ({**row, "id": row["url"]}, None))):
+            result = research.collect_sources(2, hot_topics=board)
+        self.assertEqual(result["sources"][0]["title"], title)
+        self.assertEqual(len(result["sources"]), 2)
+
     def test_feed_dtd_is_rejected(self):
         with self.assertRaises(ValueError):
             research._parse_feed('<!DOCTYPE rss [<!ENTITY x "abc">]><rss/>',
