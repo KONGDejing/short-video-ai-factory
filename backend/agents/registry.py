@@ -115,6 +115,9 @@ INSTRUCTIONS['writer'] += '\n严格按任务editor_profile独立写口播：小�
 INSTRUCTIONS['director'] += '\n每天小影4条、小影3三条，分别做科技场景与人物新闻，抖音4条、快手2条、小红书1条。小影2每周另做2条真实论文，供人工交付。研究与选题以editor_profiles及people_watchlist为准，国内人物/公司新闻只限指定七家，海外优先。不得因论文页面方便就让其他岗位也生产整片PPT。'
 INSTRUCTIONS['researcher'] += '\n候选须提供editor_track=technology_scenes/paper_explainer/people_news。小影重点找最新成果与真实实验/落地画面，覆盖软件、智能体、硬件、陪伴玩具、端侧AI、机器人、无人驾驶/船舶/无人机、低空与航天；小影2只读具体论文；小影3按观察池找海外人物和公司重大事件。人物名单只是线索，不能冒充当天新闻。'
 INSTRUCTIONS['researcher3'] += '\n最新职责：为小影3采集海外人物及科技公司大新闻，以people_watchlist为范围；辛顿、Meta、OpenAI/GPT、Anthropic/Claude、美股七姐妹、SpaceX、AMD、闪迪与美光等均需追踪。国内只关注Kimi、DeepSeek、智谱、千问、文心一言、腾讯、豆包，不扩展其他国内企业负责人。产品展示与展会成果交给小影；小影3围绕人物言论、公司决策、重大合作、人事、争议及影响写新闻故事。'
+INSTRUCTIONS['director'] += '\n日常选题优先安排更多能用真实实拍或实机贯穿全片的作品。开工前核对来源与可用时间码，挑选足以剪成完整故事的多个不同镜头。'
+for _researcher in ('researcher', 'researcher3'):
+    INSTRUCTIONS[_researcher] += '\n为实拍和实机选题报出可用的原始来源、段落时间码和具体动作。优先交付足以贯穿全片的素材组合，检查不同来源是否转载了相同画面。'
 AGENT_MAP['researcher3']['description'] = '给小影3核对海外人物与公司重大事件、公开言论和原始画面；40位海外、10位国内观察人物，国内公司仅指定七家。'
 
 # Owner-approved reference and attribution update, 2026-11-17.
