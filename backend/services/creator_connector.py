@@ -33,7 +33,7 @@ PLATFORMS = {
     "kuaishou": {"name": "快手", "hosts": {"cp.kuaishou.com"}, "title_limit": 50, "caption_limit": 500},
     "bilibili": {"name": "哔哩哔哩", "hosts": {"member.bilibili.com", "passport.bilibili.com", "www.bilibili.com"}, "title_limit": 80, "caption_limit": 2000},
 }
-ACTIONS = {"login", "inspect", "prepare", "publish"}
+ACTIONS = {"login", "inspect", "prepare", "publish", "hot_topics"}
 AUTOMATION_POLICY_VERSION = "douyin-four-random-v1"
 _STOP = False
 
@@ -308,7 +308,9 @@ def _payload(platform, action, payload):
         payload = {}
     if not isinstance(payload, dict):
         raise ValueError("payload 必须为对象")
-    if action in {"login", "inspect"}:
+    if action == 'hot_topics' and platform != 'douyin':
+        raise ValueError('抖音官方热榜只适用于抖音')
+    if action in {"login", "inspect", "hot_topics"}:
         return {}
     item_id = payload.get("item_id")
     if not isinstance(item_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", item_id):
@@ -344,6 +346,11 @@ def _payload(platform, action, payload):
             result['owner_attribution'] = payload['owner_attribution']
     if platform == 'douyin':
         result["requested_publication_city"] = "北京"
+        subjects = payload.get('hotspot_subjects', [])
+        if not isinstance(subjects, list) or not all(isinstance(value, str) for value in subjects):
+            raise ValueError('热点匹配资料格式无效')
+        if 'hotspot_subjects' in payload:
+            result['hotspot_subjects'] = [value.strip()[:160] for value in subjects[:6] if value.strip()]
     elif platform == 'kuaishou':
         from services.factory_transport_health import publication_city
         city = publication_city()
@@ -559,6 +566,18 @@ class _Browser:
         _write(self.directory / "state.json", state)
         return state
 
+    def hot_topics(self, payload):
+        from services.factory_douyin_topics import BOARD_URL
+
+        if self.platform != 'douyin' or not self.inspect().get('authenticated'):
+            raise ValueError('抖音尚未登录，热榜未检查')
+        topics = self.adapter.read_hot_topics()
+        if not topics:
+            raise ValueError('抖音官方热榜暂未返回可核对话题')
+        snapshot = {'url': BOARD_URL, 'checked_at': _now(), 'topics': topics}
+        _write(self.directory / 'hot-topics.json', snapshot)
+        return {'status': 'prepared', 'message': f'已核对抖音官方热榜的 {len(topics)} 个话题', **snapshot}
+
     def prepare(self, payload):
         require_automation(self.platform)
         if _submission_key(self.platform, payload) in _ledger(self.platform):
@@ -612,6 +631,9 @@ class _Browser:
                 publication_settings = {'allow_download': False,
                     'download_permission_evidence': dict(permission),
                     'owner_attribution': self.prepared.get('owner_attribution')}
+            hotspot = getattr(self.adapter, '_verified_hotspot', None)
+            if isinstance(hotspot, dict) and hotspot.get('status') == 'linked' and hotspot.get('item_id') == item_id:
+                publication_settings['hot_topic'] = dict(hotspot)
         ledger[ledger_key] = {"status": "attempting", "started_at": _now(),
                            'publication_settings': publication_settings}
         try:

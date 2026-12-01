@@ -4,18 +4,22 @@ import json
 import re
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import TimeoutError as BrowserTimeout, expect
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, expect
 
 from .base import BaseAdapter, clean_url
 from .submission import SubmissionWatch
 from services.creator_login_status import douyin_verification
+from services.factory_douyin_topics import BOARD_URL, board_snapshot, match_topic
 
 HOME_URL = "https://creator.douyin.com/"
 # The portal's document/resource transfer stalled with the older browser's HTTP2
 # stack in this environment. These standard network flags do not alter auth UI.
 BROWSER_ARGS = ["--disable-http2", "--disable-quic"]
+HOT_CARD = '[class^="each-card-"]'
+HOT_TITLE = '[class^="video-base-title-text-"]'
+HOT_UPLOAD = '/creator-micro/content/publish'
 
 
 class Adapter(SubmissionWatch, BaseAdapter):
@@ -297,8 +301,81 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if deny.get_attribute('data-checked') != 'true' or allow.get_attribute('data-checked') != 'false':
             raise ValueError("官方保存权限在准备后发生变化，未点击提交")
 
+    def _hot_board(self, page):
+        page.goto(BOARD_URL, wait_until='commit', timeout=12000)
+        page.get_by_text('创作热点', exact=True).click(timeout=12000)
+        if urlsplit(page.url).hostname != self.portal_host:
+            raise ValueError('热榜暂未进入抖音创作者后台')
+        cards = page.locator(HOT_CARD).filter(has=page.get_by_text('发布视频', exact=True))
+        cards.first.wait_for(timeout=9000)
+        for _ in range(4):
+            count = cards.count()
+            if count >= 50:
+                break
+            cards.last.scroll_into_view_if_needed(timeout=2000)
+            try:
+                page.wait_for_function('(count) => document.querySelectorAll(\'[class^="each-card-"]\').length > count',
+                                       arg=count, timeout=1200)
+            except BrowserTimeout:
+                break
+        return cards.evaluate_all('''(cards, titleSelector) => cards.slice(0, 50).flatMap(card => {
+            const title = (card.querySelector(titleSelector)?.innerText || '').trim();
+            const lines = (card.innerText || '').split('\\n').map(x => x.trim());
+            const rank = Number(lines[0]);
+            const category = lines.find(x => x.startsWith('所属分类·'))?.slice(5) || '';
+            return title && title.length <= 100 && rank > 0 ? [{title, rank, category}] : [];
+        })''', HOT_TITLE)
+
+    def read_hot_topics(self):
+        page = self.page.context.new_page()
+        try:
+            return self._hot_board(page)
+        finally:
+            page.close()
+
+    def _open_hot_topic_upload(self, payload):
+        subjects = [payload.get('title'), *payload.get('hotspot_subjects', [])]
+        snapshot = board_snapshot()
+        if snapshot and not match_topic(snapshot, subjects):
+            return {'status': 'no_match'}
+        try:
+            topic = match_topic(self._hot_board(self.page), subjects)
+            if not topic:
+                return {'status': 'no_match'}
+            card = self.page.locator(HOT_CARD).filter(has=self.page.get_by_text(topic['title'], exact=True))
+            if card.count() != 1:
+                return {'status': 'unavailable'}
+            card.get_by_text('发布视频', exact=True).click(timeout=5000)
+            dialog = self.page.locator('.douyin-creator-common-modal-content').filter(
+                has_text='确定要发布热点同款视频吗')
+            dialog.get_by_text('确定', exact=True).click(timeout=5000)
+            self.page.wait_for_url(f'https://{self.portal_host}{HOT_UPLOAD}?**', timeout=8000)
+            parameters = parse_qs(urlsplit(self.page.url).query)
+            if parameters.get('hotspot') != [topic['title']]:
+                return {'status': 'unavailable'}
+        except (BrowserError, ValueError):
+            return {'status': 'unavailable'}
+        return {'status': 'opened', 'item_id': payload['item_id'], **topic, 'board_url': BOARD_URL}
+
+    def _require_hot_topic(self, prepared):
+        hotspot = getattr(self, '_verified_hotspot', None)
+        if not hotspot:
+            return
+        if hotspot['item_id'] != prepared['item_id']:
+            raise ValueError('热点话题与当前作品不一致，未点击提交')
+        section = self.page.locator('[class^="content-"]').filter(has=self.page.get_by_text('关联热点', exact=True))
+        topics = section.get_by_text(hotspot['title'], exact=True)
+        if not any(topic.is_visible() for topic in topics.all()):
+            raise ValueError('官方发布表单未核验到所选热点，未点击提交')
+
     def prepare(self, payload):
-        self.page.goto("https://creator.douyin.com/creator-micro/content/upload", wait_until="domcontentloaded", timeout=45000)
+        self._verified_hotspot = None
+        hotspot = (self._open_hot_topic_upload(payload) if 'hotspot_subjects' in payload
+                   else {'status': 'not_requested'})
+        if hotspot['status'] == 'opened':
+            self._verified_hotspot = {**hotspot, 'status': 'linked'}
+        else:
+            self.page.goto("https://creator.douyin.com/creator-micro/content/upload", wait_until="domcontentloaded", timeout=45000)
         self.page.locator('input[type=file][accept*="video"]').first.set_input_files(payload["video_path"], timeout=30000)
         title = self.page.get_by_placeholder("填写作品标题，为作品获得更多流量")
         title.wait_for(state="visible", timeout=90000)
@@ -341,10 +418,14 @@ class Adapter(SubmissionWatch, BaseAdapter):
         self.publication_control(payload, payload)
         return {"status": "prepared", "uploaded": True, "ai_disclosure": "内容由AI生成", "location_evidence": location,
                 "download_permission_evidence": download,
+                'hot_topic': self._verified_hotspot or hotspot,
                 "message": "视频、文案、封面、AI声明及禁止下载已核验，等待定时提交"}
 
     def publication_control(self, payload, prepared):
-        if urlsplit(self.page.url).path != "/creator-micro/content/post/video":
+        paths = {'/creator-micro/content/post/video'}
+        if getattr(self, '_verified_hotspot', None):
+            paths.add(HOT_UPLOAD)
+        if urlsplit(self.page.url).path not in paths:
             raise ValueError("当前不是这条作品的官方发布表单，未点击提交")
         self.require_publication_location(prepared)
         if prepared.get("ai_generated") is not True:
@@ -356,4 +437,5 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if self.visible([self.page.get_by_text("重新上传", exact=True)]) is None:
             raise ValueError("视频上传尚未完成")
         self.require_download_permission(prepared)
+        self._require_hot_topic(prepared)
         return self.page.get_by_role("button", name="发布", exact=True)

@@ -89,6 +89,7 @@ export function ManualPackage({ pkg, item = {} }) {
   const otherRoute = (!newPolicy || route?.release_plan) && route?.platform && route.platform !== pkg.platform
   const automated = AUTOMATED_PLATFORMS.has(pkg.platform) && pkg.automation?.enabled === true
   const job = item.platform_jobs?.[pkg.platform] || (pkg.platform === 'xiaohongshu' ? item.xiaohongshu_job : null)
+  const hotTopic = job?.result?.publication_settings?.hot_topic || job?.result?.hot_topic
   const uncertain = job?.result?.submission_uncertain === true || job?.status === 'uncertain' || pkg.status === 'uncertain'
   const historicalReceipt = job?.status === 'submitted' || pkg.status === 'submitted'
   const warning = pkg.publication_warning || handoff?.publication_warning || (uncertain
@@ -101,6 +102,7 @@ export function ManualPackage({ pkg, item = {} }) {
   const replies = Array.isArray(copy.reply_templates) ? copy.reply_templates : []
   return <section aria-label={`${platformName}发布文案`} className="min-w-0 bg-[#0e1722] p-4 sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-2"><h5 className="text-sm font-medium text-slate-200">{platformName} · {otherRoute ? '历史文案与归档' : '发布文案'}</h5><Status value={pkg.status} small /></div>
+    {pkg.platform === 'douyin' && hotTopic?.status === 'linked' && hotTopic.title && <p className="mt-2 text-xs text-sky-200">抖音官方热点 · {hotTopic.title}</p>}
     {item.local_cleanup?.completed ? <p className="mt-2 text-xs leading-relaxed text-slate-400">发布文案与回执可查。</p>
       : otherRoute ? <p role="alert" className="mt-3 rounded-lg border border-amber-300/15 bg-amber-300/5 p-3 text-xs leading-relaxed text-amber-200">当前唯一分配平台为{PLATFORM_NAMES[route.platform] || route.platform}，请勿上传此历史包或跨平台重复发布。</p>
       : <p className="mt-2 text-xs leading-relaxed text-slate-400">{automated ? (pkg.publishing_enabled === false ? `${platformName}自动发布已暂停，完整成片与发布文案保留供下载。` : `${platformName}按排期自动上传，并选择官方AI生成声明。下方文案供查看与归档，请按任务状态核对，避免重复上传。`) : '上传完整成片（MP4），填写以下标题和正文。'}</p>}

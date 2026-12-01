@@ -265,6 +265,12 @@ def _begin_publication(db, item_id, action, platform):
             payload['requested_publication_city'] = '北京'
             payload['allow_download'] = False
             payload['owner_attribution'] = (variant.get('delivery_quality') or {}).get('branding_signature')
+            cited = set((item.content or {}).get('source_ids') or (item.brief or {}).get('source_ids') or [])
+            topic = (item.brief or {}).get('douyin_hot_topic') or {}
+            subjects = [topic.get('title'), (item.brief or {}).get('title')]
+            subjects.extend(source.get('title') for source in run.sources or []
+                            if source.get('id') in cited and source.get('kind') == 'news')
+            payload['hotspot_subjects'] = [subject for subject in subjects if isinstance(subject, str) and subject.strip()][:6]
     job = existing if reuse_job else FactoryPublication(item_id=item_id, platform=platform, action=action)
     if reuse_job and action == "publish":
         db.add(FactoryEvent(run_id=item.run_id, agent_id="publisher", stage="platform_retry",

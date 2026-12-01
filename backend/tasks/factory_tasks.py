@@ -42,6 +42,9 @@ def _schedule_factory():
                 return {"recovered": active.id}
         config = get_config(db)
         if config.manual_delivery_enabled or config.publish_enabled:
+            if config.schedule_enabled and config.publish_enabled and 'douyin' in config.platforms:
+                from services.factory_douyin_topics import request_board_refresh
+                request_board_refresh()
             from services.factory_schedule import tick
             return tick(db, config)
         if active:

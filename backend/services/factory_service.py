@@ -458,6 +458,7 @@ def _eligible_candidates(candidates, sources, visual_style, *, with_diagnostics=
 @batch_usage("planning")
 def _make_plan(run_id):
     from services.factory_distribution import local_day, priority_news_sources, recent_news_sources
+    from services.factory_douyin_topics import board_snapshot, match_topic
 
     with SessionLocal() as db:
         run = db.get(FactoryRun, run_id)
@@ -479,6 +480,12 @@ def _make_plan(run_id):
         reported_news_ids = covered_sources if run.trigger == 'release_clock' and kind == 'daily' and not breaking_source else set()
         zone = run.settings_snapshot.get('timezone', 'Asia/Shanghai')
         day = run.settings_snapshot.get('production_day') or local_day(run.created_at, zone)
+        hot_topics = []
+        if (kind == 'daily' and run.trigger == 'release_clock' and slot and slot.platforms == ['douyin']
+                and target == 1 and not breaking_source and not any(
+                    item.status == 'completed' and (item.brief.get('distribution') or {}).get('day') == day
+                    and item.brief.get('douyin_hot_topic') for item in recent_items)):
+            hot_topics = board_snapshot()
         space_target = editorial_policy()['production']['space_focus_per_platform'].get(platform, 0)
         space_count = sum(
             item.status == 'completed' and route.get('day') == day and route.get('platform') == platform
@@ -721,6 +728,9 @@ def _make_plan(run_id):
         if breaking_source:
             assignment['breaking_news_source_id'] = breaking_source
             assignment['breaking_news_instruction'] = '本轮只做指定突发事件，source_ids必须包含其原文ID。给出有清楚证据和可用画面的独立叙事角度。相关资料只补背景，素材不足就报告缺口。'
+        if hot_topics:
+            assignment['douyin_hot_topics'] = hot_topics
+            assignment['douyin_hot_topic_instruction'] = '今天优先安排一条与抖音官方话题相关的作品。榜单仅是选题线索：候选仍需独立、近期的新闻原文和足量相关实拍；没有合格题材时用正常选题。'
         if run.trigger == 'release_clock':
             assignment["coverage_instruction"] += " 本次是按时段制作一条，优先从北京时间开工当天及近期的原始消息选题，按这次的岗位配额给候选，结合已有作品去重。"
             assignment["source_id_contract"] += " 先找已核验、匹配本岗位且未制作的可用选题。若当日热点没有足量画面，把它单独记入待补素材，同轮改选已有真实画面的近期科技题，不要让所有候选都依赖缺画面的新闻。"
@@ -805,9 +815,13 @@ def _make_plan(run_id):
         and space_source_ids.intersection(candidates[i].get('source_ids', []))
     }
     boosted_topics = {row['topic'] for row in preferred_topics}
+    source_titles = {source['id']: source.get('title') for source in sources}
+    hot_candidates = {index: matched for index in available if hot_topics and index in news_candidates
+                      and (matched := match_topic(hot_topics, [candidates[index].get('title'), *(
+                          source_titles[ref] for ref in news_candidates[index] if ref in source_titles)]))}
 
     def editorial_rank(index):
-        return (index not in priority_candidates, index not in space_candidates, index not in news_candidates,
+        return (index not in hot_candidates, index not in priority_candidates, index not in space_candidates, index not in news_candidates,
                 not boosted_topics or topic(candidates[index]) not in boosted_topics)
 
     if plan.get('material_shortfall') and available and len(available) == target:
@@ -842,7 +856,8 @@ def _make_plan(run_id):
         raise ValueError("负责人未提交有效且互不重复的生产计划")
     plan = {**plan, 'decision': decision, 'editorial_priority': {
         'platform': platform, 'priority_candidates': priority_candidates, 'measured_topic_preferences': preferred_topics,
-        'space_focus_due': space_focus_due, 'space_candidate_indices': sorted(space_candidates)}}
+        'space_focus_due': space_focus_due, 'space_candidate_indices': sorted(space_candidates),
+        'douyin_hot_candidates': hot_candidates}}
     owners = validate_editor_plan([plan["candidates"][idx] for idx in indices], sources, quotas) if quotas else None
     with SessionLocal() as db:
         db.get(FactoryRun, run_id).plan = plan
@@ -852,6 +867,8 @@ def _make_plan(run_id):
             brief = dict(plan['candidates'][idx])
             if owners:
                 brief['editor_id'] = owners[offset]
+            if idx in hot_candidates:
+                brief['douyin_hot_topic'] = hot_candidates[idx]
             db.add(FactoryItem(run_id=run_id, position=next(positions), brief=brief))
         db.flush()
         if db.get(FactoryRun, run_id).settings_snapshot.get("distribution_policy") == POLICY:
