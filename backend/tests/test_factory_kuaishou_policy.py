@@ -146,6 +146,45 @@ def test_owner_crosspost_admits_only_the_named_version_after_kuaishou_acceptance
         guard_publication(db, target, 'douyin', 'prepare', now=now)
 
 
+def test_douyin_first_crosspost_requires_an_official_receipt_and_uses_kuaishou_quota(db):
+    from services.factory_distribution import CURRENT_DISTRIBUTION_POLICY
+    from services.factory_release_plan import THREE_PLATFORM_PLAN, video_platform_limits
+
+    now = datetime(2026, 12, 2, 3, tzinfo=timezone.utc)
+    day = '2026-12-02'
+    run = FactoryRun(settings_snapshot={'distribution_policy': CURRENT_DISTRIBUTION_POLICY,
+                                        'release_plan': THREE_PLATFORM_PLAN, 'platforms': ['douyin', 'kuaishou']})
+    db.add(run)
+    db.flush()
+    source = FactoryItem(run_id=run.id, position=0, media={'fingerprint': 'verified-short'})
+    db.add(source)
+    db.flush()
+    target = FactoryItem(run_id=run.id, position=1, media=source.media,
+        brief={'origin_item_id': source.id, 'distribution': {
+            'policy': CURRENT_DISTRIBUTION_POLICY, 'release_plan': THREE_PLATFORM_PLAN,
+            'day': day, 'platform': 'kuaishou', 'kuaishou_selected': True, 'editor_id': 'producer'}})
+    receipt = FactoryPublication(item_id=source.id, platform='douyin', action='publish', status='submitted')
+    db.add_all([target, receipt])
+    db.flush()
+    db.add(FactoryWorkOrder(key=f'owner-crosspost:kuaishou:{source.id}', kind='owner_crosspost',
+                            owner='publisher', title='明确指定的快手版', acceptance='官方回执', due_at=now,
+                            status='authorized', evidence={'day': day, 'destination_item_id': target.id,
+                                                           'source_receipt_id': receipt.id}))
+    db.flush()
+    with pytest.raises(ValueError, match='禁止重复提交'):
+        guard_publication(db, target, 'kuaishou', 'prepare', now=now)
+    receipt.result = {'evidence': {'type': 'success_page', 'text': '发布成功',
+                                   'url': 'https://creator.douyin.com/creator-micro/content/manage'}}
+    db.flush()
+    assert guard_publication(db, target, 'kuaishou', 'prepare', now=now)['day'] == day
+    for index in range(video_platform_limits(['douyin', 'kuaishou'])['kuaishou']):
+        db.add(FactoryPublication(item_id=f'existing-{index}', platform='kuaishou', action='publish',
+                                  status='submitted', created_at=now.replace(tzinfo=None)))
+    db.flush()
+    with pytest.raises(ValueError, match='超过|已预留'):
+        guard_publication(db, target, 'kuaishou', 'prepare', now=now)
+
+
 def test_failed_kuaishou_network_keeps_slot_for_its_own_platform(db, monkeypatch):
     start = datetime(2026, 11, 24, 0)
     slot = FactoryRelease(due_at=start, platforms=['kuaishou'])

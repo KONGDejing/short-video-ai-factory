@@ -102,7 +102,8 @@ def _required_receipts(group, runs, jobs, slots, crosspost):
         return {}
     if crosspost and crosspost.status not in {'cancelled', 'canceled'}:
         destination = (crosspost.evidence or {}).get('destination_item_id')
-        if 'douyin' not in receipts.get(destination, {}):
+        platform = crosspost.key.split(':', 2)[1]
+        if platform not in receipts.get(destination, {}):
             return {}
     return receipts
 
@@ -176,8 +177,9 @@ def cleanup_published_media(db, *, include_history=False, dry_run=False):
             continue
         if not include_history and not any((item.media or {}).get(FLAG) is True for item in group):
             continue
-        receipts = _required_receipts(group, runs, jobs, slots,
-                                     orders.get(f'owner-crosspost:douyin:{original}'))
+        crosspost = (orders.get(f'owner-crosspost:douyin:{original}')
+                     or orders.get(f'owner-crosspost:kuaishou:{original}'))
+        receipts = _required_receipts(group, runs, jobs, slots, crosspost)
         if not receipts:
             continue
         paths = set().union(*(_generated_paths(item, root) for item in group))

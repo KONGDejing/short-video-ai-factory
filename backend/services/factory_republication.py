@@ -62,7 +62,7 @@ def schedule_owner_confirmed_replacement(db, item_id, media, variant, due_at, *,
         if slot.platforms != [platform]:
             raise ValueError('平台与待替换的发行记录不一致')
         origin = item.brief.get('origin_item_id')
-        crosspost = db.get(FactoryWorkOrder, f'owner-crosspost:douyin:{origin}') if platform == 'douyin' and origin else None
+        crosspost = db.get(FactoryWorkOrder, f'owner-crosspost:{platform}:{origin}') if origin else None
         if crosspost and crosspost.status == 'completed' and crosspost.evidence.get('destination_item_id') == item_id:
             crosspost.status = 'authorized'
         guard_publication(db, item, platform, 'prepare')

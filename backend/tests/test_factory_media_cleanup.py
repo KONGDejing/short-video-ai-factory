@@ -97,23 +97,26 @@ def test_scheduled_cleanup_waits_for_both_verified_platforms(factory_db, monkeyp
     assert not work.video.exists()
 
 
-def test_new_crosspost_receipt_unblocks_the_historical_original(factory_db, monkeypatch):
+@pytest.mark.parametrize('source_platform,destination_platform', [('kuaishou', 'douyin'), ('douyin', 'kuaishou')])
+def test_new_crosspost_receipt_unblocks_the_historical_original(factory_db, monkeypatch,
+                                                             source_platform, destination_platform):
     db, root = factory_db
-    origin = _work(db, root, 'kuaishou')
-    _receipt(db, origin.item, 'kuaishou', KUAISHOU_RECEIPT)
-    order = FactoryWorkOrder(key=f'owner-crosspost:douyin:{origin.item.id}', kind='owner_crosspost',
+    evidence = {'douyin': DOUYIN_RECEIPT, 'kuaishou': KUAISHOU_RECEIPT}
+    origin = _work(db, root, source_platform)
+    _receipt(db, origin.item, source_platform, evidence[source_platform])
+    order = FactoryWorkOrder(key=f'owner-crosspost:{destination_platform}:{origin.item.id}', kind='owner_crosspost',
                              owner='publisher', title='同稿双发', acceptance='两边均收到回执', due_at=datetime.now())
     db.add(order)
     db.commit()
     assert cleanup_published_media(db, include_history=True)['files'] == 0
-    destination = _work(db, root)
+    destination = _work(db, root, destination_platform)
     destination.item.brief = {**destination.item.brief, 'origin_item_id': origin.item.id}
     order.evidence = {'destination_item_id': destination.item.id}
-    job = FactoryPublication(item_id=destination.item.id, platform='douyin', action='publish', command_id='next')
+    job = FactoryPublication(item_id=destination.item.id, platform=destination_platform, action='publish', command_id='next')
     db.add(job)
     db.flush()
     monkeypatch.setattr(factory_publishing, '_command_result',
-                        lambda *_: {'status': 'submitted', 'evidence': DOUYIN_RECEIPT})
+                        lambda *_: {'status': 'submitted', 'evidence': evidence[destination_platform]})
     factory_publishing.refresh_job(db, job)
     assert cleanup_published_media(db)['files'] == 6
     assert not origin.video.exists() and not destination.video.exists()

@@ -159,9 +159,10 @@ def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shangha
     if origin:
         identifiers.add(origin)
     crosspost = authorized_owner_crosspost(db, item, platform, today)
+    crosspost_source = 'kuaishou' if platform == 'douyin' else 'douyin'
     prior = db.query(FactoryPublication).filter(FactoryPublication.item_id.in_(identifiers)).all()
     if any((job.platform != platform or (job.item_id != item.id and reserves_quota(job, True)))
-           and not (crosspost and job.item_id == origin and job.platform == 'kuaishou') for job in prior):
+           and not (crosspost and job.item_id == origin and job.platform == crosspost_source) for job in prior):
         raise ValueError('本作品或原始版本已有平台任务，须核对，禁止重复提交')
     occupied = reserved_item_ids(db, platform, today, include_prepares=True,
         timezone_name=timezone_name, exclude_item_id=item.id)
@@ -174,7 +175,7 @@ def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shangha
     limits = video_platform_limits(run.settings_snapshot.get('platforms', PLATFORM_LIMITS))
     if platform not in limits:
         raise ValueError('此平台未启用短视频发布')
-    limit = (makeup[1] if makeup else limits[platform]) + int(crosspost)
+    limit = (makeup[1] if makeup else limits[platform]) + int(crosspost and platform == 'douyin')
     if not extra and len(occupied) >= limit:
         raise ValueError(f'该平台当天已预留或提交{limit}条作品，未知结果也占额度')
     return {'policy': CURRENT_DISTRIBUTION_POLICY, 'day': today, 'editor_id': owner,

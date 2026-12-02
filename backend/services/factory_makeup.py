@@ -1,4 +1,4 @@
-"""Date-bound Douyin release exceptions recorded by the owner."""
+"""Date-bound release exceptions recorded by the owner."""
 from datetime import date, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -6,13 +6,14 @@ from models.factory import FactoryItem, FactoryPublication, FactoryRelease, Fact
 
 
 def authorized_owner_crosspost(db, item, platform, release_day, *, include_completed=False):
-    """Permit one named destination item after the original was accepted by Kuaishou."""
+    """Permit one named destination after the other platform accepted the original."""
     from services.factory_publishing import _valid_evidence
 
     origin_id = (item.brief or {}).get('origin_item_id')
-    if platform != 'douyin' or not origin_id or origin_id == item.id:
+    source_platform = {'douyin': 'kuaishou', 'kuaishou': 'douyin'}.get(platform)
+    if not source_platform or not origin_id or origin_id == item.id:
         return False
-    order = db.get(FactoryWorkOrder, f'owner-crosspost:douyin:{origin_id}')
+    order = db.get(FactoryWorkOrder, f'owner-crosspost:{platform}:{origin_id}')
     statuses = {'authorized', 'completed'} if include_completed else {'authorized'}
     if not order or order.kind != 'owner_crosspost' or order.status not in statuses:
         return False
@@ -21,9 +22,9 @@ def authorized_owner_crosspost(db, item, platform, release_day, *, include_compl
         return False
     receipt_id = evidence.get('source_receipt_id')
     receipt = db.get(FactoryPublication, receipt_id) if receipt_id else None
-    if (not receipt or receipt.item_id != origin_id or receipt.platform != 'kuaishou'
+    if (not receipt or receipt.item_id != origin_id or receipt.platform != source_platform
             or receipt.action != 'publish' or receipt.status != 'submitted'
-            or not _valid_evidence('kuaishou', (receipt.result or {}).get('evidence') or {})):
+            or not _valid_evidence(source_platform, (receipt.result or {}).get('evidence') or {})):
         return False
     origin = db.get(FactoryItem, origin_id)
     fingerprint = (item.media or {}).get('fingerprint')
