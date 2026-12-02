@@ -4,6 +4,7 @@ ASR is a verification aid, not evidence for the facts in a narration. Missing
 characters are interpolated and disclosed, never replaced with recognized text.
 """
 from difflib import SequenceMatcher
+from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -11,11 +12,23 @@ from services.factory_media import _match_text, _duration, _subtitles
 from services.factory_montage import _subtitle_text_spans, _compact
 
 
+@lru_cache(maxsize=1)
+def _orthography_converter():
+    from opencc import OpenCC
+    return OpenCC('t2s')
+
+
+def _alignment_text(text):
+    # Whisper can switch Chinese scripts mid-recording. Normalize orthography
+    # only for comparison; keep both approved subtitles and raw ASR evidence.
+    return _match_text(_orthography_converter().convert(text))
+
+
 def original_text_cues(script, words, duration, *, scene_anchors=(), min_similarity=0.90):
-    expected = _match_text(script)
+    expected = _alignment_text(script)
     heard, heard_times = '', []
     for word in words:
-        text = _match_text(word['text'])
+        text = _alignment_text(word['text'])
         if not text:
             continue
         start = max(0., min(duration, float(word['start'])))
@@ -60,8 +73,8 @@ def original_text_cues(script, words, duration, *, scene_anchors=(), min_similar
             text = script[begin:end].strip()
             if not _match_text(text):
                 continue
-            left = min(len(times)-1,len(_match_text(script[:begin])))
-            right = max(left,min(len(times)-1,len(_match_text(script[:end]))-1))
+            left = min(len(times)-1,len(_alignment_text(script[:begin])))
+            right = max(left,min(len(times)-1,len(_alignment_text(script[:end]))-1))
             start,finish = times[left][0],times[right][1]
             if finish-start < .01:
                 raise ValueError('原稿字幕缺少有效口播时间，需核对语音识别对齐')
@@ -70,6 +83,7 @@ def original_text_cues(script, words, duration, *, scene_anchors=(), min_similar
     if _compact(''.join(c['text'] for c in cues)) != _compact(script):
         raise ValueError('语音对齐未完整保留已审核文字')
     return cues, {'method':'asr_word_timestamps_with_original_text_interpolation',
+                  'comparison_normalization':'traditional_to_simplified_orthography',
                   'readback_similarity':round(score,4),'interpolated_characters':interpolated,
                   'normalized_characters':len(expected),'recognized_text':''.join(w['text'] for w in words)}
 

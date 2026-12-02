@@ -74,6 +74,19 @@ def test_alternate_codecs_of_the_same_shot_are_not_counted_as_different_footage(
     assert len(parser.videos) == 2
 
 
+def test_linked_bedrock_demo_keeps_official_page_and_bounded_media_host():
+    news = visuals._MediaParser('https://blogs.nvidia.com/blog/robot-applications/')
+    news.feed('<a href="https://bedrockrobotics.com/">Original demonstration</a>'
+              '<a href="https://bedrockrobotics.com.evil.example/">Not official</a>')
+    assert news.links == ['https://bedrockrobotics.com/']
+    page = visuals._MediaParser(news.links[0])
+    page.feed('<video><source src="https://stream.mux.com/official-id/720p.mp4"></video>'
+              '<video src="https://stream.mux.com.evil.example/fake.mp4"></video>')
+    assert [video['url'] for video in page.videos] == ['https://stream.mux.com/official-id/720p.mp4']
+    with pytest.raises(ValueError):
+        visuals._url('https://stream.mux.com/arbitrary-page')
+
+
 def test_author_reviewed_material_keeps_its_own_credit():
     data = visuals._metadata({'url': 'https://sumo048.github.io/CS-pi_site/media/hardware/cspi_success_0.mp4',
                               'source_title': 'CS-Pi'}, {'duration': 3.667})

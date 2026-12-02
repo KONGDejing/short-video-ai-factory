@@ -8,6 +8,20 @@ from services import factory_research as research
 
 
 class ResearchTests(unittest.TestCase):
+    def test_aws_news_feed_preserves_dates_and_rejects_undated_pages(self):
+        feed = 'https://aws.amazon.com/blogs/aws/feed/'
+        self.assertIn(feed, research.FEED_URLS)
+        rows = research._parse_feed('''<rss><channel>
+            <item><title>New AI inference chip</title>
+            <link>https://aws.amazon.com/blogs/aws/new-chip/</link>
+            <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate></item>
+            <item><title>Index without a date</title>
+            <link>https://www.aboutamazon.com/news/aws</link></item>
+            </channel></rss>''', feed, datetime(2026, 12, 2, tzinfo=timezone.utc))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['published_at'], '2026-12-01T10:00:00Z')
+        self.assertEqual(rows[0]['kind'], 'news')
+
     def test_dated_official_transition_is_a_priority_lead_not_a_confirmed_allegation(self):
         lead = {'kind': 'news', 'title': 'NVIDIA Announces CEO Transition', 'published_at': '2026-11-12T00:00:00Z'}
         self.assertTrue(research.is_major_event(lead))

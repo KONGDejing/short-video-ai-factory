@@ -53,6 +53,7 @@ PAGE_RULES = {
     "developer.nvidia.com": ("/blog/",),
     "research.nvidia.com": ("/labs/cosmos-lab/",),
     "blogs.nvidia.com": ("/blog/",),
+    "bedrockrobotics.com": ("/",),
     "www.nvidia.com": ("/en-us/ai/cosmos/",),
     "openai.com": ("/index/",),
     "blog.google": ("/technology/ai/", "/innovation-and-ai/", "/products-and-platforms/"),
@@ -76,6 +77,7 @@ MEDIA_RULES = {
     "www.apple.com": ("/105/media/us/apple-homeview/2026/",),
     "ipo.anthropic.com": ("/video/us/roadshow/",),
     "prod-fastly-a.video.pscp.tv": ("/a/Transcoding/v1/hls/",),
+    "stream.mux.com": ("/",),
 }
 MAX_FILE_BYTES = 15_000_000
 MAX_TOTAL_BYTES = 60_000_000
@@ -658,7 +660,7 @@ def collect_visuals(sources: list[dict], output_dir: str | Path, limit: int = 16
                     # First inspect explicitly linked project pages, before older
                     # news articles linked from the same post or navigation bar.
                     project_links = [link for link in parser.links
-                                     if urlsplit(link).hostname in {"allenai.github.io", "research.nvidia.com", "gradium.ai"}
+                                     if urlsplit(link).hostname in {"allenai.github.io", "research.nvidia.com", "gradium.ai", "bedrockrobotics.com"}
                                      and Path(urlsplit(link).path).suffix.lower() in {"", ".html"}]
                     links = sorted(set(project_links), key=lambda link: ("github.io" not in link,
                                                                         "/sim2real" not in link and "/datagen" not in link))

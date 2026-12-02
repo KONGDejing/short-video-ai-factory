@@ -758,6 +758,55 @@ def test_replacement_excludes_assigned_and_rejected_topics_and_only_happens_once
     assert len(decisions) == 1
 
 
+def test_last_clock_retry_replaces_unfilmable_topic_in_same_slot(isolated_factory, monkeypatch):
+    run_id, item_id = _seed_item(isolated_factory, content={'script': '有依据但缺少原片的旧稿'},
+                                 review={'approved': True})
+    route = {'platform': 'douyin', 'day': '2026-12-02', 'owner_pinned': False}
+    with isolated_factory() as db:
+        run, item = db.get(FactoryRun, run_id), db.get(FactoryItem, item_id)
+        run.trigger = 'release_clock'
+        run.settings_snapshot = {**run.settings_snapshot, 'automatic_production_retries': 2}
+        run.plan = {'candidates': [{'title': '有实拍的备用新闻', 'source_ids': [SOURCE['id']]}]}
+        item.brief = {**item.brief, 'distribution': route}
+        item.status, item.error = 'planned', '动态素材不足，未使用重复画面补足'
+        db.commit()
+    monkeypatch.setattr(factory_service, 'call_agent', lambda *a, **k: {
+        'selected': [{'candidate_index': 0}]})
+    assert factory_service._replace_exhausted_visual_topic(run_id, item_id)
+    with isolated_factory() as db:
+        item = db.get(FactoryItem, item_id)
+        assert item.brief['title'] == '有实拍的备用新闻'
+        assert item.brief['distribution'] == route
+        event = db.query(FactoryEvent).filter_by(run_id=run_id, stage='replacement', status='completed').one()
+        assert event.detail['previous_draft']['content']['script'] == '有依据但缺少原片的旧稿'
+    assert not factory_service._replace_exhausted_visual_topic(run_id, item_id)
+
+
+@pytest.mark.parametrize('hold', ['publication', 'finished_media', 'owner_pinned', 'voice_error',
+                                 'first_retry', 'manual_run'])
+def test_visual_retry_never_replaces_protected_or_unrelated_work(isolated_factory, monkeypatch, hold):
+    run_id, item_id = _seed_item(isolated_factory, content={'script': '原稿'}, review={'approved': True})
+    with isolated_factory() as db:
+        run, item = db.get(FactoryRun, run_id), db.get(FactoryItem, item_id)
+        run.trigger = 'manual' if hold == 'manual_run' else 'release_clock'
+        run.settings_snapshot = {**run.settings_snapshot,
+                                 'automatic_production_retries': 1 if hold == 'first_retry' else 2}
+        item.error = '配音回听匹配不足' if hold == 'voice_error' else '动态素材不足'
+        if hold == 'publication':
+            db.add(FactoryPublication(item_id=item_id, platform='douyin', action='prepare', status='failed'))
+        elif hold == 'finished_media':
+            item.media = {'video_path': '/existing.mp4'}
+        elif hold == 'owner_pinned':
+            item.brief = {**item.brief, 'distribution': {'owner_pinned': True}}
+        db.commit()
+    replace = Mock()
+    monkeypatch.setattr(factory_service, '_replace_rejected_topic', replace)
+    assert not factory_service._replace_exhausted_visual_topic(run_id, item_id)
+    replace.assert_not_called()
+    with isolated_factory() as db:
+        assert db.get(FactoryItem, item_id).review == {'approved': True}
+
+
 @pytest.mark.parametrize('recover', [True, False])
 def test_malformed_single_topic_decision_gets_one_retry_without_changing_original_early(isolated_factory, monkeypatch, recover):
     run_id, item_id = _seed_item(isolated_factory, content={'script': '原稿'}, review={'approved': False})

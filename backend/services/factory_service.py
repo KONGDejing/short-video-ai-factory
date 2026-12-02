@@ -1073,6 +1073,8 @@ def _replace_rejected_topic(run_id, item_id):
         if not candidates:
             return False
         old_title, feedback = item.brief.get("title"), item.review
+        previous_draft = {"brief": item.brief, "content": item.content,
+                          "review": item.review, "error": item.error}
     emit(run_id, "director", "replacement", "当前选题返工后仍未通过审核，负责人正在评估备用选题")
     payload = {"task_mode": "replace_one_rejected_topic", "target": 1, "candidates": candidates,
         "recent_titles": list(used | rejected), "rejected_title": old_title, "review_feedback": feedback,
@@ -1099,8 +1101,37 @@ def _replace_rejected_topic(run_id, item_id):
         item.content, item.review, item.revisions, item.status = {}, {}, 0, "planned"
         db.commit()
     emit(run_id, "director", "replacement", f"改用备用选题：{candidates[index]['title']}", "completed",
-         {"rejected_title": old_title, "review": feedback, "decision": decision})
+         {"rejected_title": old_title, "review": feedback, "decision": decision,
+          "previous_draft": previous_draft})
     return True
+
+
+def _replace_exhausted_visual_topic(run_id, item_id):
+    """Use the existing one-topic reserve on the final scheduled retry.
+
+    Rewriting a script cannot supply missing footage. Keep the same platform
+    slot and budgets, and never replace an uploaded or owner-pinned work.
+    """
+    with SessionLocal() as db:
+        run, item = db.get(FactoryRun, run_id), db.get(FactoryItem, item_id)
+        if not run or not item or item.run_id != run_id:
+            return False
+        snapshot, brief = run.settings_snapshot or {}, item.brief or {}
+        error = item.error or ''
+        if (run.trigger != 'release_clock' or snapshot.get('production_kind', 'daily') != 'daily'
+                or snapshot.get('automatic_production_retries', 0) < 2
+                or brief.get('replacement_count', 0) >= 1
+                or brief.get('distribution', {}).get('owner_pinned')
+                or item.status in {'completed', 'deferred', 'cancelled'}
+                or item.media.get('video_path') or item.media.get('publication_hold')
+                or db.query(FactoryPublication.id).filter_by(item_id=item.id).first()
+                or not re.search(r'素材.*(?:不足|不够)|(?:原片|实录).*(?:不足|缺少)|'
+                                 r'缺少.*(?:素材|原片|实录)|重复画面|重复源画面', error)):
+            return False
+        item.review = {**item.review, 'approved': False,
+                       'reason': '已按原片返工仍未通过，评估同岗位备用选题：' + error}
+        db.commit()
+    return _replace_rejected_topic(run_id, item_id)
 
 
 def _narration_pages(document):
@@ -1722,6 +1753,7 @@ def execute_run(run_id):
                 already_complete = db.get(FactoryItem, item_id).status == "completed"
             try:
                 if not already_complete:
+                    _replace_exhausted_visual_topic(run_id, item_id)
                     try:
                         _ensure_visual_support(run_id, item_id)
                         _write_and_review(run_id, item_id)
