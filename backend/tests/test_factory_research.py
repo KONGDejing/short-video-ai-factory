@@ -1,5 +1,6 @@
 """Deterministic checks for factual provenance and bounded source fetching."""
 import unittest
+import json
 from datetime import datetime, timezone
 from unittest.mock import patch
 import httpx
@@ -8,6 +9,42 @@ from services import factory_research as research
 
 
 class ResearchTests(unittest.TestCase):
+    def test_equipment_leads_use_beijing_dates_and_only_recent_official_topics(self):
+        url = 'https://military.cctv.com/2026/12/03/robot.shtml'
+        rows = [
+            {'title': '人形机器人协同演示', 'url': url, 'dateTime': '2026-12-03 09:15'},
+            {'title': '机器狼旧画面', 'url': url + '?old', 'dateTime': '2024-12-03 09:15'},
+            {'title': '机器人未来发布', 'url': url + '?future', 'dateTime': '2026-12-04 09:15'},
+            {'title': '无日期机器狗', 'url': url + '?undated'},
+            {'title': '军队工作会议', 'url': url + '?other', 'dateTime': '2026-12-03 09:15'},
+            {'title': '机器人演示', 'url': 'https://openai.com/unrelated', 'dateTime': '2026-12-03 09:15'},
+        ]
+        with patch.object(research, '_fetch_url', return_value=(json.dumps({'rollData': rows}), url)):
+            found, warning = research._load_equipment_leads(datetime(2026, 12, 3, 2, tzinfo=timezone.utc))
+        self.assertIsNone(warning)
+        self.assertEqual([r['url'] for r in found], [url])
+        self.assertEqual(found[0]['published_at'], '2026-12-03T01:15:00Z')
+        self.assertIn('尚未核验或下载', found[0]['evidence_scope'])
+
+    def test_equipment_article_failure_does_not_turn_a_headline_into_evidence(self):
+        with patch.object(research, '_fetch_url', side_effect=RuntimeError('offline')):
+            source, warning = research._load_source({'title': '机器狼新演示',
+                'url': 'https://military.cctv.com/robot.shtml', 'kind': 'news'})
+        self.assertIsNone(source)
+        self.assertIn('正文不可用', warning)
+
+    def test_equipment_lead_gets_a_slot_without_increasing_intake_budget(self):
+        row = {'title': '人形机器人公开演示', 'url': 'https://military.cctv.com/robot.shtml',
+               'kind': 'news', 'published_at': '2026-12-03T01:15:00Z', 'equipment_lead': True}
+        with (patch.object(research, '_load_equipment_leads', return_value=([row], None)),
+              patch.object(research, '_load_feed', return_value=([], None)),
+              patch.object(research, '_load_daily_papers', return_value=([], None)),
+              patch.object(research, '_fetch_url', side_effect=RuntimeError('unused index')),
+              patch.object(research, '_load_source', side_effect=lambda record: ({**record, 'id': record['url']}, None))):
+            result = research.collect_sources(2)
+        self.assertEqual(len(result['sources']), 2)
+        self.assertEqual(result['sources'][0]['url'], row['url'])
+
     def test_aws_news_feed_preserves_dates_and_rejects_undated_pages(self):
         feed = 'https://aws.amazon.com/blogs/aws/feed/'
         self.assertIn(feed, research.FEED_URLS)

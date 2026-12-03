@@ -148,3 +148,7 @@ INSTRUCTIONS['producer'] += '\n从新产品或科技现场里选一个最惊艳�
 INSTRUCTIONS['producer2'] += '\n每周研究视频从可见进展切入，用原文和真实结果图表答一个大众问题，保留沉稳男声。必要的方法和实验范围随证据简单带过。' + _news_look
 INSTRUCTIONS['producer3'] += '\n人物和公司快讯用已核实的动作、时间线和公开原话讲清戏剧性转折及影响。' + _news_look
 INSTRUCTIONS['publisher'] += '\n按后台已保存的发布安排交付，抖音4条优先有日期和原文的近期新闻，其余同优先级随机选择。'
+
+EQUIPMENT_FOCUS = '\n增加近期新装备、机器人实测与航展现场选题。小探主动寻找央视军事、研发单位及展会官方公开原片；小影负责真实动作与效果的原创解说剪辑，小探3将相关公司或人物新事件交给小影3。普通装备新闻不受国内公司人物观察池限制。先核验发布者、拍摄事件和日期，逐段登记可用时间码；官方预览文案不等于已取得视频。区分试验、展会演示与正式应用，不从一次展示推断已列装或完全自主。按具体动作匹配口播，保留原始来源标识，同一画面不重复，不用合成画面冒充实拍。'
+for _role in ('researcher', 'researcher3', 'director', 'writer', 'producer', 'reviewer'):
+    INSTRUCTIONS[_role] += EQUIPMENT_FOCUS

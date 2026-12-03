@@ -17,6 +17,7 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -74,6 +75,7 @@ ALLOWED_HOSTS = frozenset({
     "aws.amazon.com", "www.aboutamazon.com",
     "www.amd.com", "ir.spacex.com", "www.spacex.com", "content.spacex.com", "ipo.anthropic.com", "x.com", "investor.sandisk.com", "investors.micron.com", "ir.tesla.com", "x.ai",
     "www.nasa.gov", "science.nasa.gov",
+    "military.cctv.com", "military.cctv.cn", "news.cctv.com", "news.cctv.cn",
     "arxiv.org", "rss.arxiv.org", "export.arxiv.org", "www.ces.tech", "ces.tech", "www.mofcom.gov.cn",
     "feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "feeds.arstechnica.com", "arstechnica.com",
     "sumo048.github.io", "roboforpc.github.io", "ai4ce.github.io", "weirdlabuw.github.io", "zju3dv.github.io",
@@ -330,6 +332,38 @@ def _load_daily_papers(now):
         return [], f"AI论文发现源暂不可用（{type(exc).__name__}）；不编造热门论文"
 
 
+def _load_equipment_leads(now):
+    """Official dated equipment headlines are leads, never downloaded footage."""
+    index = 'https://military.cctv.com/data/index.json'
+    try:
+        document, _ = _fetch_url(index)
+        rows = json.loads(document)['rollData']
+        if not isinstance(rows, list):
+            raise ValueError('invalid equipment index')
+        found = {}
+        for row in rows[:100]:
+            if not isinstance(row, dict):
+                continue
+            title = row.get('title', '')
+            if not isinstance(title, str) or not re.search(r'机器人|机器狼|机器狗|无人装备|无人机|无人船|无人艇|航展.*(?:装备|战机|无人)|(?:装备|无人).*航展', title):
+                continue
+            try:
+                url = _validated_url(row.get('url', ''))
+                if urlsplit(url).hostname not in {'military.cctv.com', 'military.cctv.cn', 'news.cctv.com', 'news.cctv.cn'}:
+                    continue
+                published = datetime.strptime(row['dateTime'], '%Y-%m-%d %H:%M').replace(tzinfo=ZoneInfo('Asia/Shanghai')).astimezone(timezone.utc)
+            except (ValueError, TypeError, KeyError):
+                continue
+            if not now - timedelta(days=NEWS_MAX_AGE_DAYS) <= published <= now:
+                continue
+            found[url] = {'title': title, 'url': url, 'kind': 'news', 'published_at': _iso(published),
+                          'equipment_lead': True,
+                          'evidence_scope': '央视公开装备报道；按原文区分试验、展会演示与正式应用，尚未核验或下载对应视频'}
+        return sorted(found.values(), key=lambda row: row['published_at'], reverse=True)[:4], None
+    except Exception as exc:
+        return [], f'央视装备与机器人新闻索引暂不可用（{type(exc).__name__}）；不虚报取得原片'
+
+
 def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), hot_topics=()) -> dict:
     """Return official source excerpts and transparent acquisition warnings.
 
@@ -352,6 +386,10 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
     papers, paper_warning = _load_daily_papers(now)
     if paper_warning:
         warnings.append(paper_warning)
+    equipment, equipment_warning = _load_equipment_leads(now)
+    candidates.extend(equipment)
+    if equipment_warning:
+        warnings.append(equipment_warning)
 
     model_pattern = re.compile(r"large language model|大语言模型|大模型|GPT[\s‐‑–-]*\d|Claude\s+(?!Code\b)(?:[A-Za-z]+\s+){0,2}\d|Gemini\s*(?:\d|Pro\b|Flash\b|Ultra\b)|Llama[\s-]*\d|DeepSeek|Qwen", re.I)
     # A bounded, first-party addition to dated OpenAI/Google/Meta RSS discovery.
@@ -461,6 +499,10 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
                        and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources]
         fresh_space.sort(key=lambda row: row['published_at'], reverse=True)
         selected.extend(fresh_space[:min(2, discovery_slots - len(selected))])
+    # Keep a verified equipment lead in the existing budget when available.
+    selected.extend([row for row in recent if row.get('equipment_lead') and row not in selected
+                     and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources]
+                    [:min(1, discovery_slots - len(selected))])
     selected.extend(papers[:min(paper_count, discovery_slots - len(selected))])
     selected.extend(r for r in recent if r["url"] not in {p["url"] for p in selected})
     selected = selected[:discovery_slots]
