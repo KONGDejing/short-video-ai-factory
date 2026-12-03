@@ -613,7 +613,7 @@ def _make_plan(run_id):
                     source["visual_preflight"].update(status="error", error_type=type(exc).__name__, reason=str(exc)[:300])
                     continue
                 source["visual_ready"] = visuals.get("status") == "ready"
-                source["visual_assets"] = [{k: a.get(k) for k in ("id", "sha256", "kind", "description", "topic_tags", "clips", "credit")}
+                source["visual_assets"] = [{k: a.get(k) for k in ("id", "sha256", "kind", "description", "topic_tags", "clips", "credit", "width", "height", "fps", "source_resolution")}
                                             for a in visuals.get("assets", [])]
                 source['sampled_visual_seconds'] = round(sum(clip['end'] - clip['start']
                     for a in visuals.get('assets', []) for clip in a.get('clips', [])), 3)

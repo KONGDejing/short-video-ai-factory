@@ -43,7 +43,7 @@ def reviewed(monkeypatch, tmp_path):
         spec = next(e for e in catalog.values() if e["sha256"] == digest)
         assert max_duration >= spec["duration"]
         probes.append(digest)
-        return {"duration": spec["duration"], "width": 1280, "height": 720, "fps": 29.97,
+        return {"duration": spec["duration"], "width": 1920, "height": 1080, "fps": 29.97,
                 "motion_verified": True, "motion_score": 3}
 
     monkeypatch.setattr(visuals, "_probe", probe)

@@ -312,6 +312,7 @@ class _MediaParser(HTMLParser):
 
 
 def _probe(path, deadline=None, *, max_duration=180):
+    from services.factory_footage_quality import require_source_resolution
     def timeout():
         remaining = 15 if deadline is None else min(15, deadline - time.monotonic())
         if remaining <= 0:
@@ -326,6 +327,7 @@ def _probe(path, deadline=None, *, max_duration=180):
     duration = float(data.get("format", {}).get("duration", 0))
     if not 3 <= duration <= max_duration or stream.get("width", 0) < 160 or stream.get("height", 0) < 90:
         raise ValueError("文件不是可用的短视频素材")
+    resolution = require_source_resolution({'streams': [{**stream, 'codec_type': 'video'}]}, Path(path).name)
     # Reject a still frame encoded as MP4. Four low-resolution samples bound the
     # decode cost while requiring measurable visual change in the opening scene.
     pixels = subprocess.check_output([
@@ -340,6 +342,7 @@ def _probe(path, deadline=None, *, max_duration=180):
         raise ValueError("视频没有通过动态画面核验，不能以静帧替代")
     numerator, denominator = stream.get("r_frame_rate", "0/1").split("/")
     return {"duration": duration, "width": stream["width"], "height": stream["height"],
+            "source_resolution": resolution,
             "fps": round(float(numerator) / max(1, float(denominator)), 3),
             "motion_verified": True, "motion_score": round(motion, 3)}
 
@@ -619,16 +622,20 @@ def collect_visuals(sources: list[dict], output_dir: str | Path, limit: int = 16
             digest = hashlib.sha256(cached.read_bytes()).hexdigest()
             if digest != entry.get("sha256") or digest in fingerprints or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", entry.get("id", "")):
                 continue
+            # Recheck decoded pixels even for legacy cache entries. Old metadata
+            # and a matching hash do not prove that this is a 1080P source.
+            metadata = _probe(cached, deadline, max_duration=float(entry.get('duration', 180)) + .1 if reviewed else 180)
             path = directory / (entry["id"] + cached.suffix)
             if path.resolve() != cached:
                 shutil.copyfile(cached, path)
-            refreshed = _metadata(entry, entry) if entry.get("url") and entry.get("duration") else {}
-            asset = {**entry, **refreshed, "path": str(path),
+            refreshed = _metadata(entry, metadata) if entry.get("url") and entry.get("duration") else {}
+            asset = {**entry, **metadata, **refreshed, "path": str(path),
                      "reuse_basis": "exact_cited_source_and_verified_hash"}
             assets.append(asset)
             _archive_asset(asset)
             fingerprints.add(digest); cache_bytes += size
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError, TimeoutError, subprocess.SubprocessError) as exc:
+            warnings.append(f"已存素材 {metadata_path.stem} 未通过重新核验（{type(exc).__name__}：{str(exc)[:120]}）")
             continue
     with httpx.Client(follow_redirects=False, trust_env=False,
                       headers={"User-Agent": "ShortVideoAIContentFactory/0.3 (official-video-reference)"}) as client:

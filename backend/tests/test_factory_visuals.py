@@ -49,6 +49,23 @@ def test_collector_reuses_only_exact_cited_verified_assets_offline(monkeypatch, 
     assert not visuals.collect_visuals(unrelated, tmp_path / "other-output", limit=3)["assets"]
 
 
+def test_low_resolution_legacy_cache_cannot_claim_full_hd_from_stale_metadata(monkeypatch, tmp_path):
+    import hashlib
+    real_probe = visuals._probe
+    sources = _collector(monkeypatch, tmp_path, lambda request: httpx.Response(503))
+    source = tmp_path / 'low.mp4'
+    source.write_bytes(b'480p cached video')
+    visuals._archive_asset({'id': 'low', 'path': str(source), 'width': 1920, 'height': 1080,
+        'sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'bytes': source.stat().st_size,
+        'reference_source_url': sources[0]['url'], 'source_title': sources[0]['title']})
+    monkeypatch.setattr(visuals, '_probe', real_probe)
+    monkeypatch.setattr(visuals.subprocess, 'check_output', lambda *a, **k: json.dumps({
+        'streams': [{'width': 852, 'height': 480}], 'format': {'duration': '12'}}).encode())
+    result = visuals.collect_visuals(sources, tmp_path / 'output', limit=3)
+    assert result['status'] == 'insufficient' and not result['assets']
+    assert any('852×480' in warning for warning in result['warnings'])
+
+
 def test_usage_retains_exact_windows_and_repeated_record_is_idempotent(monkeypatch, tmp_path):
     import hashlib
     monkeypatch.setattr(visuals, "STORAGE", tmp_path)
@@ -153,8 +170,8 @@ def _collector(monkeypatch, tmp_path, handler):
     client_type = httpx.Client
     monkeypatch.setattr(visuals.httpx, "Client", lambda **kwargs: client_type(
         transport=httpx.MockTransport(handler), **kwargs))
-    monkeypatch.setattr(visuals, "_probe", lambda *args: {
-        "duration": 12, "width": 640, "height": 360, "fps": 30,
+    monkeypatch.setattr(visuals, "_probe", lambda *args, **kwargs: {
+        "duration": 12, "width": 1920, "height": 1080, "fps": 30,
         "motion_verified": True, "motion_score": 5,
     })
     return [{"id": "source-1", "title": "Official ToyBlocks", "url": "https://huggingface.co/blog/allenai/toyblocks"}]
@@ -260,7 +277,7 @@ def test_media_redirect_cannot_leave_allowlist_or_access_localhost(monkeypatch, 
 
 
 def test_probe_rejects_still_image_encoded_as_video(monkeypatch, tmp_path):
-    info = {"streams": [{"width": 640, "height": 360, "r_frame_rate": "30/1"}],
+    info = {"streams": [{"width": 1920, "height": 1080, "r_frame_rate": "30/1"}],
             "format": {"duration": "12"}}
     calls = iter([json.dumps(info).encode(), bytes([30]) * 4096])
     monkeypatch.setattr(visuals.subprocess, "check_output", lambda *args, **kwargs: next(calls))

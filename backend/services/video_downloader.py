@@ -77,7 +77,8 @@ def download_video(url, output_dir, video_id):
 def _download_with_ytdlp(url, output_path):
     try:
         command=[sys.executable,'-m','yt_dlp','--ignore-config','--no-playlist','--no-progress',
-                 '-f','best[ext=mp4]/best','--remux-video','mp4','-o',output_path,
+                 '-f','bv*+ba/b',
+                 '-S','res','--merge-output-format','mp4','--remux-video','mp4','-o',output_path,
                  '--max-filesize',str(MAX_VIDEO_BYTES),'--socket-timeout','12','--retries','1',
                  '--print','after_move:%(title)j',url]
         result=subprocess.run(command,capture_output=True,text=True,timeout=90)

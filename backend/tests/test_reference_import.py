@@ -42,6 +42,28 @@ def test_ytdlp_runs_once_using_worker_python_and_never_returns_private_stderr(tm
     assert 'SECRET' not in error
 
 
+def test_download_format_selects_separate_hd_video_over_muxed_480p(tmp_path, monkeypatch):
+    yt_dlp = pytest.importorskip('yt_dlp')
+    process = Mock(return_value=SimpleNamespace(returncode=1, stdout='', stderr=''))
+    monkeypatch.setattr(downloader.subprocess, 'run', process)
+    downloader._download_with_ytdlp('https://example.com/video', str(tmp_path / 'video.mp4'))
+    command = process.call_args.args[0]
+    options = {'quiet': True, 'no_warnings': True, 'skip_download': True,
+               'format': command[command.index('-f') + 1],
+               'format_sort': [command[command.index('-S') + 1]]}
+    formats = [
+        {'format_id': 'muxed480', 'url': 'https://example.com/480.mp4', 'ext': 'mp4',
+         'width': 852, 'height': 480, 'vcodec': 'avc1', 'acodec': 'aac'},
+        {'format_id': 'video1080', 'url': 'https://example.com/1080.mp4', 'ext': 'mp4',
+         'width': 1920, 'height': 1080, 'vcodec': 'avc1', 'acodec': 'none'},
+        {'format_id': 'audio', 'url': 'https://example.com/audio.m4a', 'ext': 'm4a',
+         'vcodec': 'none', 'acodec': 'aac'},
+    ]
+    with yt_dlp.YoutubeDL(options) as ydl:
+        selected = ydl.process_ie_result({'id': 'example', 'title': 'Example', 'formats': formats}, download=False)
+    assert {f['format_id'] for f in selected['requested_formats']} == {'video1080', 'audio'}
+
+
 def test_failed_import_never_redownloads_just_to_format_an_error(tmp_path, monkeypatch):
     first, second = Mock(return_value='平台解析失败'), Mock(return_value='浏览器未取得视频')
     monkeypatch.setattr(downloader, '_download_with_ytdlp', first)

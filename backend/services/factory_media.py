@@ -569,7 +569,9 @@ def inspect_media(video: Path) -> dict:
         raise RuntimeError("成片质检失败：音轨接近静音")
     return {"passed": True, "video_codec": videos[0]["codec_name"], "audio_codec": audios[0]["codec_name"],
             "width": WIDTH, "height": HEIGHT, "duration": round(duration, 3), "fps": videos[0].get("avg_frame_rate"),
-            "mean_volume_db": float(match[1]), "checks": ["视频与音频轨道存在", "1080×1920 竖屏", "音轨非静音"]}
+            "mean_volume_db": float(match[1]),
+            "resolution_scope": "output_canvas_only; source_resolution_requires_separate_validation",
+            "checks": ["视频与音频轨道存在", "输出画布1080×1920（不代表原片清晰度）", "音轨非静音"]}
 
 
 def render_factory_video(item_id: str, content: dict, output_dir: Path,

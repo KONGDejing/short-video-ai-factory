@@ -104,6 +104,7 @@ def _sha256(path: Path) -> str:
 
 
 def validate_assets(assets: list[dict]) -> list[dict]:
+    from services.factory_footage_quality import require_source_resolution
     prepared, ids = [], set()
     for raw in assets:
         asset = dict(raw)
@@ -130,6 +131,7 @@ def validate_assets(assets: list[dict]) -> list[dict]:
         length = float(info.get("format", {}).get("duration", 0))
         if not streams or length < 2 or path.suffix.lower() not in {".mp4", ".mov", ".mkv", ".webm"}:
             raise ValueError(f"素材不是可用动态视频：{identifier}")
+        resolution = require_source_resolution(info, identifier)
         clips = []
         for clip in asset.get("clips") or [{"start": 0, "end": length}]:
             start, end = float(clip["start"]), float(clip["end"])
@@ -144,6 +146,8 @@ def validate_assets(assets: list[dict]) -> list[dict]:
             if min(x, y) < 0 or min(w, h) <= 0 or x + w > 1.001 or y + h > 1.001:
                 raise ValueError("局部放大区域超出原画面")
         prepared.append({**asset, "path": str(path), "duration": length, "clips": clips,
+                         "width": resolution["width"], "height": resolution["height"],
+                         "source_resolution": resolution,
                          "sha256": _sha256(path), "display_label": _source_label(asset)})
     official = [a for a in prepared if a["kind"] == "official_video"]
     if len({a["sha256"] for a in official}) < 3 and len([a for a in prepared if a["kind"] == "paper_page"]) < 3:
@@ -476,6 +480,10 @@ def validate_publication_media(media):
 def _render_shot(asset: dict, shot: dict, target: Path):
     if asset["kind"] == "paper_page":
         return _render_paper_shot(asset, shot, target)
+    # Also covers direct single-event renderers that call this shared boundary.
+    # Probe the file, not caller-supplied width/height or an output canvas.
+    from services.factory_footage_quality import require_source_resolution, require_pixel_fit
+    resolution = require_source_resolution(_probe(Path(asset['path'])), asset['id'])
     if shot.get('presentation_style') in {'science_editorial_v1', 'science_editorial_focus_v2', 'cyberpunk_paper', *SAFE_STYLES}:
         # One complete source image is the hero. Avoid repeating it as both a
         # giant blurred background and a simultaneous detail panel. The top
@@ -491,6 +499,7 @@ def _render_shot(asset: dict, shot: dict, target: Path):
         if shot.get('presentation_style') in SAFE_STYLES:
             from services.factory_caption_layout import VIDEO_HEIGHT, VIDEO_TOP
             box_height, top = VIDEO_HEIGHT, VIDEO_TOP
+        require_pixel_fit(resolution, region, 1024, box_height)
         finish = 'format=yuv420p[out]'
         background = '0x080b10'
         if style in CYBERPUNK_STYLES:
@@ -511,6 +520,9 @@ def _render_shot(asset: dict, shot: dict, target: Path):
     # Keep the complete source frame visible. Portrait phone demonstrations use
     # the available height; wide footage may add a labelled detail view below.
     region = shot.get("focus_region")
+    require_pixel_fit(resolution, None, 1024, 690 if region else 1280)
+    if region:
+        require_pixel_fit(resolution, region, 1024, 650)
     split = 3 if region else 2
     graph = [f"[0:v]fps={FPS},setpts=PTS-STARTPTS,split={split}[b][f]" + ("[d]" if region else ""),
              "[b]scale=360:640:force_original_aspect_ratio=increase,crop=360:640,boxblur=14:2,scale=1080:1920,eq=brightness=-0.30:saturation=0.65[bg]",
@@ -839,6 +851,13 @@ def render_tech_montage(item_id: str, content: dict, audio_path: Path, subtitle_
     plan = (validate_editor_cut_plan(content, cues, prepared, shot_plan, duration) if shot_plan is not None
             else build_shot_plan(content, cues, prepared, duration))
     quality = validate_shot_plan(plan, duration)
+    used_source_ids = {s['asset_id'] for s in plan}
+    quality['source_resolution'] = {
+        'version': 1, 'passed': True, 'minimum_short_edge': 1080,
+        'sources': [{'id': a['id'], 'sha256': a['sha256'], **a['source_resolution']}
+                    for a in prepared if a['id'] in used_source_ids and a['kind'] != 'paper_page'],
+        'scope': 'decoded_source_dimensions; paper_pages_separately_validated; visual_review_still_required',
+    }
     if content.get('editorial_policy_version', 1) >= 2 and content.get('editor_id') != 'producer2':
         from services.factory_editorial_policy import validate_track_picture_coverage
         validate_track_picture_coverage(content.get('editor_id'), quality)
@@ -868,7 +887,7 @@ def render_tech_montage(item_id: str, content: dict, audio_path: Path, subtitle_
     quality['presentation_style'] = presentation_style
     fingerprint = hashlib.sha256(json.dumps({"content": content, "audio_sha": _sha256(audio_path),
         "subtitles_sha": _sha256(subtitle_path), "assets": prepared, "exact_cut_plan": plan if shot_plan is not None else None,
-        "renderer": "tech_montage_v7_caption_safe_area", 'presentation_style': presentation_style},
+        "renderer": "tech_montage_v8_source_pixels", 'presentation_style': presentation_style},
         ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     if (target / "media.json").exists():
         old = json.loads((target / "media.json").read_text())
