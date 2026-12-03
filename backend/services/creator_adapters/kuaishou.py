@@ -200,7 +200,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
             # Preserve the official completion receipt gate while allowing
             # large HD exports enough time on the dedicated publishing route.
             upload_timeout = min(1800, max(600,
-                Path(payload["video_path"]).stat().st_size / (192 * 1024)))
+                Path(payload["video_path"]).stat().st_size / (128 * 1024)))
             receipt = self._wait_for_upload(timeout=upload_timeout)
         finally:
             self.page.remove_listener("response", self._observe_upload_finish)
