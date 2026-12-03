@@ -72,7 +72,8 @@ def test_visible_reupload_button_alone_never_authorizes_publish():
 
 
 @pytest.mark.parametrize("outcome", ["success", "rejected", "timeout"])
-def test_prepare_observes_upload_before_selecting_file_and_waits_before_editing(outcome):
+@pytest.mark.parametrize("file_bytes", [1, 300 * 1024 * 1024])
+def test_prepare_observes_upload_before_selecting_file_and_waits_before_editing(outcome, file_bytes, tmp_path):
     client = adapter()
     # A preceding prepared item must not unlock this new upload.
     client._upload_receipt, client._verified_upload_item = {"success": True}, "old-item"
@@ -94,16 +95,22 @@ def test_prepare_observes_upload_before_selecting_file_and_waits_before_editing(
     client.page.locator.return_value.set_input_files.side_effect = select_file
     client.page.wait_for_timeout.side_effect = pump_response
     client.page.locator.return_value.fill.side_effect = lambda *args: events.append("caption_filled")
-    with patch("services.creator_adapters.kuaishou.time.monotonic", side_effect=[0, 1, 601] if outcome == "timeout" else [0, 1, 2]):
+    video = tmp_path / 'fixture.mp4'
+    with video.open('wb') as stream:
+        stream.truncate(file_bytes)
+    payload = {**PAYLOAD, 'video_path': str(video)}
+    ticks = ([0, 1, 1801] if outcome == "timeout" else
+             [0, 601, 602] if file_bytes > 100 * 1024 * 1024 else [0, 1, 2])
+    with patch("services.creator_adapters.kuaishou.time.monotonic", side_effect=ticks):
         if outcome == "success":
-            result = client.prepare(PAYLOAD)
+            result = client.prepare(payload)
             assert result["status"] == "prepared" and result["upload_evidence"]["duration_ms"] == 157000
             assert client._verified_upload_item == PAYLOAD["item_id"]
             assert events == ["file_selected", "upload_finished", "caption_filled"]
-            client.publication_control.assert_called_once_with(PAYLOAD, PAYLOAD)
+            client.publication_control.assert_called_once_with(payload, payload)
         else:
             with pytest.raises(ValueError, match="错误码 8" if outcome == "rejected" else "未点击发布"):
-                client.prepare(PAYLOAD)
+                client.prepare(payload)
             client.page.locator.return_value.fill.assert_not_called()
             client.publication_control.assert_not_called()
             assert client._verified_upload_item is None
