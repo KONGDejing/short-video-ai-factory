@@ -12,6 +12,35 @@ def historical_transport_capability(monkeypatch):
 from services import factory_transport_health as health
 
 
+@pytest.mark.parametrize('outcomes,ready,calls', [
+    ([health.httpx.ConnectError('interrupted'), 200], True, 2),
+    ([health.httpx.ConnectTimeout('timeout')] * 3, False, 3),
+    ([403], False, 1),
+    ([health.httpx.ProxyError('refused')], False, 1),
+])
+def test_transport_retry_recovers_transient_faults_but_keeps_refusals_blocked(monkeypatch, outcomes, ready, calls):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def stream(*args):
+        value = outcomes[stream_attempts.call_count - 1]
+        if isinstance(value, Exception):
+            raise value
+        yield Mock(status_code=value)
+
+    stream_attempts = Mock(side_effect=stream)
+    client = Mock(stream=stream_attempts)
+    factory = Mock()
+    factory.return_value.__enter__ = Mock(return_value=client)
+    factory.return_value.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(health.httpx, 'Client', factory)
+    assert health._probe('http://localhost:18792')[0] is ready
+    assert stream_attempts.call_count == calls
+    assert all(call.args == ('GET', 'https://cp.kuaishou.com/') for call in stream_attempts.call_args_list)
+    assert all(call.kwargs['proxy'] == 'http://localhost:18792' and call.kwargs['trust_env'] is False
+               for call in factory.call_args_list)
+
+
 def test_probe_is_bounded_keeps_other_platform_and_never_writes_proxy_credentials(tmp_path,monkeypatch):
     now=datetime(2026,11,16,10,tzinfo=timezone.utc)
     path=tmp_path/'kuaishou'/'state.json'

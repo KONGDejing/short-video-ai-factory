@@ -80,14 +80,20 @@ def restore_saved_session(state):
 
 
 def _probe(proxy):
-    try:
-        with httpx.Client(proxy=proxy, trust_env=False, timeout=8, follow_redirects=False) as client:
-            with client.stream('GET', 'https://cp.kuaishou.com/') as response:
-                if 200 <= response.status_code < 400:
-                    return True, '快手官方公共入口HTTPS已连通，下一步核验登录及发布回执'
-                return False, f'快手官方公共入口返回HTTP {response.status_code}，自动上传继续等待'
-    except (httpx.HTTPError, ValueError, ImportError) as error:
-        return False, f'快手独立发布线路连接官方后台失败（{type(error).__name__}），作品保留待发'
+    # A single transient TLS/connection failure otherwise pauses a healthy
+    # route for the entire five-minute cache period. Retry only transport
+    # failures, never an HTTP refusal or a different proxy/egress route.
+    for attempt in range(3):
+        try:
+            with httpx.Client(proxy=proxy, trust_env=False, timeout=8, follow_redirects=False) as client:
+                with client.stream('GET', 'https://cp.kuaishou.com/') as response:
+                    if 200 <= response.status_code < 400:
+                        return True, '快手官方公共入口HTTPS已连通，下一步核验登录及发布回执'
+                    return False, f'快手官方公共入口返回HTTP {response.status_code}，自动上传继续等待'
+        except (httpx.HTTPError, ValueError, ImportError) as error:
+            if attempt < 2 and isinstance(error, (httpx.ConnectError, httpx.TimeoutException)):
+                continue
+            return False, f'快手独立发布线路连接官方后台失败（{type(error).__name__}），作品保留待发'
 
 
 def refresh_kuaishou_transport(now=None):
