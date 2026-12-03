@@ -380,7 +380,12 @@ class Adapter(SubmissionWatch, BaseAdapter):
         title = self.page.get_by_placeholder("填写作品标题，为作品获得更多流量")
         title.wait_for(state="visible", timeout=90000)
         # The actual preview/re-upload control appears after the transfer ends.
-        self.page.get_by_text("重新上传", exact=True).wait_for(state="visible", timeout=180000)
+        # Large 1080p exports can still be transferring on a healthy, slower
+        # connection after three minutes. Keep the official completion gate,
+        # allowing roughly 384 KiB/s with a bounded twenty-minute wait.
+        upload_timeout = min(1200000, max(180000,
+            int(Path(payload["video_path"]).stat().st_size * 1000 / (384 * 1024))))
+        self.page.get_by_text("重新上传", exact=True).wait_for(state="visible", timeout=upload_timeout)
         self._dismiss_editor_tips()
         title.fill(payload["title"])
         from services.factory_short_caption import caption_text

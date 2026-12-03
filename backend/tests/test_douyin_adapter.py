@@ -144,13 +144,17 @@ def test_publish_requires_both_ai_flag_and_official_declaration(declaration_visi
 
 
 @pytest.mark.parametrize('selection_confirmed', [True, False])
-def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration(selection_confirmed):
+@pytest.mark.parametrize('file_bytes', [1, 300 * 1024 * 1024])
+def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration(selection_confirmed, file_bytes, tmp_path):
     client = adapter()
     client._dismiss_editor_tips = Mock()
     client.set_publication_location = Mock(return_value=None)
     client.set_download_permission = Mock(return_value={'allow_download': False})
     client.publication_control = Mock()
-    payload = {'video_path': 'approved.mp4', 'title': '定稿标题', 'ai_generated': True}
+    video = tmp_path / 'approved.mp4'
+    with video.open('wb') as stream:
+        stream.truncate(file_bytes)
+    payload = {'video_path': str(video), 'title': '定稿标题', 'ai_generated': True}
     with patch('services.creator_adapters.douyin.expect') as verify:
         if not selection_confirmed:
             verify.return_value.to_have_class.side_effect = AssertionError('timed out')
@@ -167,6 +171,11 @@ def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration
         selected_class = verify.return_value.to_have_class.call_args.args[0]
         assert selected_class.search('semi-radio semi-radio-checked')
         assert not selected_class.search('semi-radio semi-radio-unchecked')
+        waits = client.page.get_by_text.return_value.wait_for.call_args_list
+        upload_wait = next(c.kwargs['timeout'] for c in waits if c.kwargs.get('timeout', 0) >= 180000)
+        assert 180000 <= upload_wait <= 1200000
+        if file_bytes > 100 * 1024 * 1024:
+            assert upload_wait >= 600000
 
 
 def test_beijing_proxy_does_not_imply_a_verified_work_location():
