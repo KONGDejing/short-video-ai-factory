@@ -5,6 +5,22 @@ from zoneinfo import ZoneInfo
 from models.factory import FactoryItem, FactoryPublication, FactoryRelease, FactoryWorkOrder
 
 
+def authorized_owner_extra(db, item, platform, release_day, *, include_completed=False):
+    """A dated, item-specific owner request can add one post beyond routine quotas."""
+    if platform not in {'douyin', 'kuaishou'}:
+        return False
+    order = db.get(FactoryWorkOrder, f'owner-extra:{platform}:{item.id}')
+    statuses = {'authorized', 'completed'} if include_completed else {'authorized'}
+    if not order or order.kind != 'owner_extra' or order.status not in statuses:
+        return False
+    evidence = order.evidence or {}
+    return bool(evidence.get('day') == release_day
+                and evidence.get('item_id') == item.id
+                and evidence.get('platform') == platform
+                and isinstance(evidence.get('owner_request'), str)
+                and evidence['owner_request'].strip())
+
+
 def authorized_owner_crosspost(db, item, platform, release_day, *, include_completed=False):
     """Permit one named destination after the other platform accepted the original."""
     from services.factory_publishing import _valid_evidence

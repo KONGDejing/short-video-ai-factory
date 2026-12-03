@@ -148,3 +148,74 @@ def test_makeup_slots_raise_cap_only_for_named_runs_on_the_authorized_day(db):
 def test_failed_prepare_unknown_upload_still_reserves_admission(result, expected):
     item = SimpleNamespace(action='prepare', status='failed', result=result)
     assert distribution.reserves_quota(item, include_prepares=True) is expected
+
+
+def authorize_extra(db, item, platform='kuaishou', day=DAY, status='authorized'):
+    order = FactoryWorkOrder(key=f'owner-extra:{platform}:{item.id}', kind='owner_extra',
+        owner='publisher', title='用户指定加发', acceptance='官方投稿回执', due_at=NOW.replace(tzinfo=None),
+        status=status, evidence={'day': day, 'item_id': item.id, 'platform': platform,
+                                 'owner_request': '今天额外发布这两条指定热点到快手'})
+    db.add(order); db.flush()
+    return order
+
+
+def extra_items(db, count=5):
+    from services.factory_release_plan import THREE_PLATFORM_PLAN
+    run, items = run_items(db, [str(n) for n in range(count)])
+    run.settings_snapshot = {**run.settings_snapshot, 'release_plan': THREE_PLATFORM_PLAN,
+                            'platforms': ['douyin', 'kuaishou']}
+    for item in items:
+        item.brief = {'editor_id': 'producer', 'distribution': {
+            **route('kuaishou'), 'editor_id': 'producer', 'kuaishou_selected': True,
+            'release_plan': THREE_PLATFORM_PLAN}}
+    return run, items
+
+
+def test_named_owner_extra_does_not_raise_global_daily_limit(db):
+    _, items = extra_items(db)
+    for item in items[:3]:job(db, item, platform='kuaishou', status='submitted')
+    authorize_extra(db, items[3])
+    assert distribution.guard_publication(db, items[3], 'kuaishou', 'prepare', now=NOW)
+    job(db, items[3], platform='kuaishou', action='prepare')
+    assert distribution.guard_publication(db, items[3], 'kuaishou', 'publish', now=NOW)
+    with pytest.raises(ValueError, match='3条作品'):
+        distribution.guard_publication(db, items[4], 'kuaishou', 'prepare', now=NOW)
+
+
+@pytest.mark.parametrize('field,value', [('day','2026-11-10'), ('item_id','another'),
+    ('platform','douyin'), ('owner_request','')])
+def test_extra_authorization_is_bound_to_item_platform_date_and_owner_request(db, field, value):
+    _, items = extra_items(db, 4)
+    for item in items[:3]:job(db, item, platform='kuaishou', status='submitted')
+    order = authorize_extra(db, items[3]);order.evidence = {**order.evidence,field:value};db.flush()
+    with pytest.raises(ValueError, match='3条作品'):
+        distribution.guard_publication(db, items[3], 'kuaishou', 'prepare', now=NOW)
+
+
+@pytest.mark.parametrize('status',['completed','cancelled','in_progress'])
+def test_finished_or_cancelled_extra_cannot_authorize_a_new_attempt(db,status):
+    _, items = extra_items(db,4)
+    for item in items[:3]:job(db,item,platform='kuaishou',status='submitted')
+    authorize_extra(db,items[3],status=status)
+    with pytest.raises(ValueError,match='3条作品'):
+        distribution.guard_publication(db,items[3],'kuaishou','prepare',now=NOW)
+
+
+def test_completed_extra_keeps_routine_slots_available(db):
+    _, items = extra_items(db,4)
+    for item in items[:2]:job(db,item,platform='kuaishou',status='submitted')
+    authorize_extra(db,items[2],status='completed');job(db,items[2],platform='kuaishou',status='submitted')
+    assert distribution.guard_publication(db,items[3],'kuaishou','prepare',now=NOW)
+    distribution.assign_distribution(db,items[3].run_id,DAY)
+    assert items[3].brief['distribution']['platform']=='kuaishou'
+
+
+def test_owner_extra_still_rejects_other_platform_and_stale_date(db):
+    _, items = extra_items(db,1);item=items[0];authorize_extra(db,item)
+    with pytest.raises(ValueError,match='这个平台'):
+        distribution.guard_publication(db,item,'douyin','prepare',now=NOW)
+    with pytest.raises(ValueError,match='发行日期'):
+        distribution.guard_publication(db,item,'kuaishou','prepare',now=NOW+timedelta(days=1))
+    job(db,item,platform='douyin',status='submitted')
+    with pytest.raises(ValueError,match='已有平台任务'):
+        distribution.guard_publication(db,item,'kuaishou','prepare',now=NOW)

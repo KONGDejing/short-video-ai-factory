@@ -121,7 +121,7 @@ def publication_usage(db, platform, day, *, include_prepares=False,
 
 def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shanghai', now=None):
     from services.factory_team import editor_id
-    from services.factory_makeup import authorized_makeup, authorized_owner_crosspost
+    from services.factory_makeup import authorized_makeup, authorized_owner_crosspost, authorized_owner_extra
     from services.factory_breaking_news import registered_order
     if platform not in PLATFORM_LIMITS:
         raise ValueError('此平台没有日常短视频自动发布配额')
@@ -166,6 +166,11 @@ def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shangha
         raise ValueError('本作品或原始版本已有平台任务，须核对，禁止重复提交')
     occupied = reserved_item_ids(db, platform, today, include_prepares=True,
         timezone_name=timezone_name, exclude_item_id=item.id)
+    owner_extra = authorized_owner_extra(db, item, platform, today)
+    if occupied:
+        peers = db.query(FactoryItem).filter(FactoryItem.id.in_(occupied))
+        occupied.difference_update(peer.id for peer in peers
+            if authorized_owner_extra(db, peer, platform, today, include_completed=True))
     if platform == 'douyin' and occupied:
         peers = db.query(FactoryItem).filter(FactoryItem.id.in_(occupied))
         occupied.difference_update(peer.id for peer in peers
@@ -176,7 +181,7 @@ def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shangha
     if platform not in limits:
         raise ValueError('此平台未启用短视频发布')
     limit = (makeup[1] if makeup else limits[platform]) + int(crosspost and platform == 'douyin')
-    if not extra and len(occupied) >= limit:
+    if not (extra or owner_extra) and len(occupied) >= limit:
         raise ValueError(f'该平台当天已预留或提交{limit}条作品，未知结果也占额度')
     return {'policy': CURRENT_DISTRIBUTION_POLICY, 'day': today, 'editor_id': owner,
             'timezone': timezone_name, 'reserved_at': timestamp.isoformat(), 'action': action}
@@ -201,7 +206,7 @@ def assign_distribution(db, run_id, day=None, slots=None, proposal=None):
     from secrets import SystemRandom
     from services.factory_team import editor_id
     from services.factory_editorial_policy import MANUAL_PLATFORMS
-    from services.factory_makeup import authorized_makeup, authorized_owner_crosspost
+    from services.factory_makeup import authorized_makeup, authorized_owner_crosspost, authorized_owner_extra
     db.execute(update(FactoryRun).where(FactoryRun.id == run_id).values(heartbeat_at=FactoryRun.heartbeat_at))
     run = db.get(FactoryRun, run_id)
     if not run or run.settings_snapshot.get('distribution_policy') != CURRENT_DISTRIBUTION_POLICY:
@@ -272,7 +277,9 @@ def assign_distribution(db, run_id, day=None, slots=None, proposal=None):
                 and i.brief.get('distribution', {}).get('production_kind') != 'weekly_papers'] + group
             crossposts = {i.id for i in daily if authorized_owner_crosspost(
                 db, i, 'douyin', planned, include_completed=True)}
-            extras = {i.id for i in daily if _extra_breaking_item(db, i, planned)}
+            extras = {i.id for i in daily if _extra_breaking_item(db, i, planned)
+                      or authorized_owner_extra(db, i, i.brief.get('distribution', {}).get('platform'),
+                                                planned, include_completed=True)}
             group_ids = {i.id for i in group}
             originals = [i for i in daily if i.id not in crossposts | extras
                          and (i.id in group_ids or i.brief['distribution'].get('platform') is None
@@ -328,6 +335,8 @@ def assign_distribution(db, run_id, day=None, slots=None, proposal=None):
                 occupied.update(i.id for i in items
                     if i.brief.get('distribution', {}).get('day') == planned
                     and i.brief['distribution'].get('platform') == platform)
+                occupied.difference_update(i.id for i in items
+                    if authorized_owner_extra(db, i, platform, planned, include_completed=True))
                 remaining = max(0, limits[platform] - len(occupied))
                 for key in available[:remaining]:
                     secondary[key] = platform
