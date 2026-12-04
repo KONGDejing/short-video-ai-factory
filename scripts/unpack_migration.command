@@ -15,7 +15,14 @@ if [ -e short-video-ai-factory ]; then echo '目标目录已存在，请在空�
 temp_dir=$(mktemp -d ./migration-unpack.XXXXXX)
 trap 'rm -rf -- "$temp_dir"' EXIT
 # Finish authenticated decryption before parsing/extracting the archive.
-gpg --batch --pinentry-mode loopback --passphrase-file "$key" --decrypt --output "$temp_dir/data.tar.zst" "$archive"
+if [ -f "$key" ]; then
+  gpg --batch --pinentry-mode loopback --passphrase-file "$key" --decrypt --output "$temp_dir/data.tar.zst" "$archive"
+else
+  read -r -s -p '输入迁移包解密密码：' migration_password
+  echo
+  printf '%s\n' "$migration_password" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$temp_dir/data.tar.zst" "$archive"
+  unset migration_password
+fi
 zstd -d -q "$temp_dir/data.tar.zst" -o "$temp_dir/data.tar"
 tar -xf "$temp_dir/data.tar" -C "$temp_dir"
 mv -- "$temp_dir/short-video-ai-factory" ./short-video-ai-factory

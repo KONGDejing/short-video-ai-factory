@@ -73,6 +73,7 @@ migration-manifest.json
 *.age
 *解密密钥*
 *migration-credentials*
+/short-video-ai-factory-Mac-M3-迁移包.zip*
 
 
 # Docker

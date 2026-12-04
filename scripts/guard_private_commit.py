@@ -20,6 +20,7 @@ ASSIGNMENT = re.compile(r'''(?im)^[ \t]*(?:export[ \t]+)?["']?([\w]*(?:password|
 
 def private_path(name):
     p=PurePosixPath(name); low=p.name.lower()
+    if p.name.startswith('short-video-ai-factory-Mac-M3-迁移包.zip'): return True
     if any(part in PRIVATE_PARTS for part in p.parts): return True
     if p.name.startswith('.env') and p.name!='.env.example': return True
     if low in {'auth.json','migration-manifest.json','work-metrics.json','cookies.json','storage-state.json'}: return True
@@ -55,7 +56,10 @@ def scan(ref=None):
     errors=[]
     for raw in names:
         if not raw:continue
-        name=raw.decode();blob=git('show',(ref or '')+':'+name)
+        name=raw.decode()
+        if private_path(name):
+            errors.append((name,'private file'));continue
+        blob=git('show',(ref or '')+':'+name)
         for issue in findings(name,blob):errors.append((name,issue))
     return errors
 

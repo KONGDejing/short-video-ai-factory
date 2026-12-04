@@ -78,7 +78,7 @@ def test_tampering_blocks_restore_and_original_path_is_rejected(tmp_path):
 
 def test_private_guard_never_displays_secret_and_allows_template():
     g=module('guard_private_commit')
-    for name in ['backend/.env','.runtime/creator-connectors/douyin/state.json','backup.db','snapshot.tar.zst.gpg','migration-manifest.json']:
+    for name in ['backend/.env','.runtime/creator-connectors/douyin/state.json','backup.db','snapshot.tar.zst.gpg','migration-manifest.json','short-video-ai-factory-Mac-M3-迁移包.zip','short-video-ai-factory-Mac-M3-迁移包.zip.partial']:
         assert g.findings(name,b'harmless')==['private file']
     assert not g.findings('.env.example',b'OPENAI_API_KEY=your_example_placeholder\n')
     assert not g.findings('.env.example',b'OPENAI_API_KEY=\nOPENAI_BASE_URL=https://api.example.com/v1\n')

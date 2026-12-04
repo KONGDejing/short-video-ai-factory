@@ -6,6 +6,13 @@ Git 只保存迁移脚本、测试和不含真实凭据的依赖清单。`.githo
 
 ## 从服务器取走
 
+单文件交付时，只下载工程根目录的 `short-video-ai-factory-Mac-M3-迁移包.zip`。
+外层是标准 ZIP，内层数据仍由 AES-256 加密。密码不在 ZIP 内，留在服务器
+`.runtime/migration-delivery/mac-m3-20261204/迁移包解密密钥.txt` 供本人查看，无需再下载密码文件。
+Mac 解开 ZIP 后运行其中的 `解密解压.command`，在提示时输入密码（输入过程不显示）。
+
+以下为单文件 ZIP 内部的数据文件以及原始导出目录的说明：
+
 导出目录中有四个交付文件：
 
 - `short-video-ai-factory-mac-m3.tar.zst.gpg`：AES-256 加密包。
