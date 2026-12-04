@@ -73,6 +73,13 @@ def main():
         sys.exit(1)
 
     try:
+        # Existing engine installations may provide this optional compatibility
+        # shim. Stock CosyVoice environments must still work without it.
+        try:
+            import huggingface_hub_compat  # noqa: F401
+        except ModuleNotFoundError as exc:
+            if exc.name != "huggingface_hub_compat":
+                raise
         import torchaudio
         from cosyvoice.cli.cosyvoice import CosyVoice2
         from cosyvoice.utils.file_utils import load_wav
