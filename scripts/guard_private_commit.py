@@ -37,7 +37,7 @@ def findings(name,data):
     for match in ASSIGNMENT.finditer(text):
         value=match[2]
         # Short dummy values and explicit environment/code expressions aren't credentials.
-        if len(value)<12 or any(x in value.lower() for x in ['example','placeholder','xxxx','os.getenv','os.environ','settings.','process.env','getenv','${','your_','your-']): continue
+        if len(value)<8 or any(x in value.lower() for x in ['example','placeholder','xxxx','os.getenv','os.environ','settings.','process.env','getenv','${','your_','your-']): continue
         if value in {'None','False','True'} or value.startswith(('re.','str(','dict(','dotenv_values')): continue
         if re.search('[A-Za-z]',value) and re.search('[0-9]',value):
             issues.append('credential assignment'); break
@@ -51,7 +51,7 @@ def scan(ref=None):
     if ref is None:
         names=git('diff','--cached','--name-only','--diff-filter=ACMR','-z').split(b'\0')
     else:
-        names=git('diff-tree','--root','--no-commit-id','--name-only','--diff-filter=ACMR','-r','-z',ref).split(b'\0')
+        names=git('diff-tree','--root','-m','--no-commit-id','--name-only','--diff-filter=ACMR','-r','-z',ref).split(b'\0')
     errors=[]
     for raw in names:
         if not raw:continue

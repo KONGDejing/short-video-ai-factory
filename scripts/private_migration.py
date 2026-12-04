@@ -32,8 +32,17 @@ def copy_tree(source, target):
         return
     def ignore(folder, names):
         return [name for name in names if name in SKIP or 'xiaohongshu' in name.lower()
-                or name.endswith(('.log', '.pid', '.lock', '.tmp', '.pyc', '-wal', '-shm'))]
-    shutil.copytree(source, target, dirs_exist_ok=True, ignore=ignore)
+                or name.endswith(('.log', '.pid', '.lock', '.tmp', '.pyc', '-wal', '-shm'))
+                or ((Path(folder)/name).is_symlink() and not (Path(folder)/name).exists())]
+    def copy_file(src, dst):
+        src, dst = Path(src), Path(dst)
+        # Safe for resuming our own unfinished snapshot; small mutable files
+        # are always copied again. A fresh manifest hashes every result.
+        if dst.is_file() and src.stat().st_size > 1024*1024:
+            a,b=src.stat(),dst.stat()
+            if (a.st_size,a.st_mtime_ns)==(b.st_size,b.st_mtime_ns): return str(dst)
+        return shutil.copy2(src,dst)
+    shutil.copytree(source, target, dirs_exist_ok=True, ignore=ignore, copy_function=copy_file)
 
 
 def backup_db(source, target):
@@ -89,11 +98,14 @@ def archive(snapshot, output, key):
     output.with_name(output.name + '.sha256').write_text(digest(output) + '  ' + output.name + '\n')
 
 
-def export(destination, *, include_codex_auth=False):
+def export(destination, *, include_codex_auth=False, resume=False):
     destination = destination.resolve()
     if destination.is_relative_to(ROOT):
         raise ValueError('备份必须放在工程之外，不能进入 Git 或 /storage 下载目录')
-    destination.mkdir(parents=True, mode=0o700, exist_ok=False)
+    if resume and (not (destination/'short-video-ai-factory').is_dir()
+                   or any(destination.glob('*.gpg'))):
+        raise ValueError('只能恢复尚未生成加密包的本次快照')
+    destination.mkdir(parents=True, mode=0o700, exist_ok=resume)
     destination.chmod(0o700)
     production_units = ['short-video-ai-factory-' + role + '.service' for role in
                         ['worker','scheduler','operations','references','creator-douyin','creator-kuaishou']]
@@ -101,7 +113,7 @@ def export(destination, *, include_codex_auth=False):
     running_at_snapshot = [s for s in production_units if subprocess.run(
         ['systemctl','--user','is-active','--quiet',s]).returncode == 0]
     stage = destination / 'short-video-ai-factory'
-    stage.mkdir(mode=0o700)
+    stage.mkdir(mode=0o700, exist_ok=resume)
     names = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '-z', '--cached', '--others', '--exclude-standard']).split(b'\0')
     for name in names:
         if not name:
@@ -246,11 +258,11 @@ def relocate(root):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__); sub = parser.add_subparsers(dest='action', required=True)
-    p = sub.add_parser('export'); p.add_argument('destination', type=Path); p.add_argument('--include-codex-auth', action='store_true')
+    p = sub.add_parser('export'); p.add_argument('destination', type=Path); p.add_argument('--include-codex-auth', action='store_true'); p.add_argument('--resume', action='store_true')
     for name in ['verify', 'restore']:
         p = sub.add_parser(name); p.add_argument('directory', type=Path, nargs='?', default=ROOT)
     args = parser.parse_args()
-    if args.action == 'export': export(args.destination, include_codex_auth=args.include_codex_auth)
+    if args.action == 'export': export(args.destination, include_codex_auth=args.include_codex_auth, resume=args.resume)
     elif args.action == 'verify': verify(args.directory)
     else: relocate(args.directory)
 

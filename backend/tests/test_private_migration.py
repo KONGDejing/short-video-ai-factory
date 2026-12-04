@@ -25,6 +25,15 @@ def test_snapshot_includes_committed_wal(tmp_path):
     with sqlite3.connect(out) as db:assert db.execute('SELECT id FROM receipt').fetchone()==('official-receipt',)
 
 
+def test_copy_preserves_resolved_models_but_skips_missing_training_link(tmp_path):
+    m=module('private_migration');src=tmp_path/'src';src.mkdir();dst=tmp_path/'dst'
+    (src/'weights').write_bytes(b'model');(src/'model-link').symlink_to('weights')
+    (src/'unused-training-data').symlink_to('/missing/training/data')
+    m.copy_tree(src,dst)
+    assert (dst/'model-link').read_bytes()==b'model' and not (dst/'model-link').is_symlink()
+    assert not (dst/'unused-training-data').exists()
+
+
 def restored_fixture(root,old):
     (root/'backend').mkdir(parents=True);(root/'.runtime').mkdir()
     with sqlite3.connect(root/'backend/distill.db') as db:
