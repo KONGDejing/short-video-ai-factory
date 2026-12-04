@@ -21,3 +21,4 @@ numpy>=1.26.0
 soundfile>=0.12.1
 pypdfium2>=5.0,<6
 scipy>=1.11,<2
+psutil>=5.9,<8

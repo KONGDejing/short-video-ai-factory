@@ -5,6 +5,8 @@ encoder, close authenticated browsers, or stop unrelated processes.
 """
 import threading
 import time
+import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,7 +26,35 @@ class MemoryPressure(RuntimeError):
         super().__init__(snapshot["reason"])
 
 
+def _sample_macos():
+    """Conservative RSS accounting on macOS, where /proc/PSS is unavailable."""
+    import psutil
+    memory = psutil.virtual_memory()
+    project, processes, unreadable = 0, 0, 0
+    for process in psutil.process_iter():
+        try:
+            if process.uids().real != os.getuid():
+                continue
+            if not Path(process.cwd()).resolve().is_relative_to(ROOT):
+                continue
+        except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied, OSError):
+            continue
+        try:
+            project += process.memory_info().rss
+            processes += 1
+        except (psutil.NoSuchProcess, psutil.ZombieProcess):
+            continue
+        except psutil.AccessDenied:
+            unreadable += 1
+    return {"total": memory.total, "available": memory.available,
+            "project": project, "processes": processes,
+            "unreadable_processes": unreadable,
+            "rss_fallback_processes": processes, "stall": None}
+
+
 def _sample():
+    if sys.platform == 'darwin':
+        return _sample_macos()
     memory = {}
     for line in (PROC / "meminfo").read_text().splitlines():
         key, value = line.split(":", 1)

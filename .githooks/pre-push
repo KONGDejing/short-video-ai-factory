@@ -1,0 +1,13 @@
+#!/bin/sh
+# Both checks need the same ref stream. Store refs only, never credentials.
+umask 077
+refs=$(mktemp)
+trap 'rm -f "$refs"' EXIT HUP INT TERM
+cat > "$refs"
+python3 scripts/guard_private_commit.py --pre-push < "$refs" || exit $?
+if command -v git-lfs >/dev/null 2>&1; then
+  git lfs pre-push "$@" < "$refs"
+elif git ls-files '.gitattributes' | grep -q . && grep -q 'filter=lfs' .gitattributes; then
+  echo 'Git LFS is required by .gitattributes; install it before pushing.' >&2
+  exit 2
+fi

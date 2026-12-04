@@ -64,5 +64,16 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 
+# Private migrations and account snapshots (never publish, even encrypted).
+private-migrations/
+migration-manifest.json
+*.tar.zst
+*.tar.zst.gpg
+*.gpg
+*.age
+*解密密钥*
+*migration-credentials*
+
+
 # Docker
 docker-compose.override.yml

@@ -1,0 +1,2 @@
+# Older speech packages import pkg_resources while building wheel metadata.
+setuptools<81

@@ -143,6 +143,17 @@ def _alive(platform):
     try:
         pid = int((platform_directory(platform) / "daemon.pid").read_text())
         os.kill(pid, 0)
+        if sys.platform == 'darwin':
+            import psutil
+            try:
+                process = psutil.Process(pid)
+                if process.status() == psutil.STATUS_ZOMBIE:
+                    return False
+                args = process.cmdline()
+            except psutil.Error:
+                return False
+            return (str(Path(__file__).resolve()) in args and '--platform' in args
+                    and args[args.index('--platform') + 1] == platform)
         proc = Path(f"/proc/{pid}")
         if (proc / "stat").read_text().split()[2] == "Z":
             return False
@@ -286,6 +297,21 @@ def _ensure_daemon(platform):
                 if PROXY_FILE.stat().st_mtime > (directory / 'daemon.pid').stat().st_mtime:
                     raise RuntimeError('快手代理已变更，请先重启快手独立浏览器服务')
             return
+        if sys.platform == 'darwin':
+            # launchd manages the main portable supervisor; this independent
+            # child retains the platform profile lock and its normal receipts.
+            with (directory / 'daemon.log').open('ab') as log:
+                process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
+                    '--serve', '--platform', platform], cwd=ROOT / 'backend',
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if _alive(platform):
+                    return
+                if process.poll() is not None:
+                    break
+                time.sleep(.1)
+            raise RuntimeError('无法启动 Mac 平台连接器，请检查本机 daemon.log')
         if not (Path.home() / ".config/systemd/user" / service_name(platform)).is_file():
             install_service(platform)
         result = subprocess.run(["systemctl", "--user", "start", service_name(platform)],

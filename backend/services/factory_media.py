@@ -21,8 +21,18 @@ from typing import Any
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 BACKEND = Path(__file__).resolve().parents[1]
-FONT_REGULAR = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
-FONT_BOLD = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
+
+
+def _font_path(weight):
+    name = f"NotoSansCJK-{weight}.ttc"
+    candidates = [Path("/usr/share/fonts/opentype/noto") / name,
+                  BACKEND / "storage/fonts" / name,
+                  Path.home() / "Library/Fonts" / name]
+    return next((path for path in candidates if path.is_file()), candidates[0])
+
+
+FONT_REGULAR = _font_path("Regular")
+FONT_BOLD = _font_path("Bold")
 DISPLAY_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9.+/_-]*(?:\s+[0-9]+(?:\.[0-9]+)*)?|\d+(?:\.\d+)*|\s+|.")
 CHINESE_DIGITS = "零一二三四五六七八九"
 
