@@ -172,6 +172,7 @@ def cleanup_published_media(db, *, include_history=False, dry_run=False):
         slots[slot.item_id].append(slot)
     orders = {o.key: o for o in db.query(FactoryWorkOrder).filter_by(kind='owner_crosspost')}
 
+    history_saved = False
     for original, group in groups.items():
         if all((item.media or {}).get('local_cleanup', {}).get('completed') for item in group):
             continue
@@ -185,6 +186,10 @@ def cleanup_published_media(db, *, include_history=False, dry_run=False):
         paths = set().union(*(_generated_paths(item, root) for item in group))
         if not paths:
             continue
+        if not dry_run and not history_saved:
+            from services.factory_history_archive import archive_history
+            archive_history(db)
+            history_saved = True
         removed, reclaimed, count, deferred = set(), 0, 0, False
         for path in sorted(paths):
             try:

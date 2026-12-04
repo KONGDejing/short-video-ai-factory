@@ -44,7 +44,8 @@ def topic_history(db, *, exclude=()):
                      'summary': (item.review or {}).get('topic_novelty', {}).get('event_summary', '')
                                 or str(brief.get('angle') or content.get('script') or '')[:450],
                      'source_ids': brief.get('source_ids', [])})
-    return rows
+    from services.factory_history_archive import merge_history
+    return merge_history('topics', rows, exclude)
 
 
 def snapshot(db, item):

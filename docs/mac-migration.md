@@ -1,4 +1,28 @@
-# Mac M3 私有迁移包
+# Mac M3 私有配置迁移
+
+当前交付为工程根目录的 `short-video-ai-factory-Mac-M3-配置包.zip`，只含配置、授权参数、
+运营设置和轻量去重台账，不含媒体、模型、浏览器档案、完整数据库或旧发布队列。
+旧的完整迁移压缩包已经删除。代码从 Git 获取，密码仅在本机
+`.runtime/migration-delivery/configuration-only/配置包解密密钥.txt`，不包含在 ZIP 中。
+
+解开 ZIP，运行 `解密配置.command`，按提示输入密码。新 Mac 克隆工程并安装
+`deploy/requirements-mac-api.lock` 中的 Python 依赖后，在新工程根目录执行：
+
+```bash
+.venv/bin/python scripts/configuration_backup.py restore /实际解压位置/configuration-only
+```
+
+导入只接受尚未配置的全新克隆目录，默认关闭自动制作、发布与对标追踪。
+重新安装运行依赖和模型、上传音色、扫码登录平台并验证新机网络后，再切换生产。
+配置专用包不适用下方完整归档的 `setup_mac.command` 一键恢复流程。
+先停止旧机生产服务，再开启新机任务，避免两台同时制作和发布。
+
+配置导出采用文件和表字段白名单；不导出发布任务、完整数据库或音视频。
+`scripts/configuration_backup.py snapshot .runtime/私有快照目录 --include-codex-auth`
+生成的明文快照必须随后加密，不能上传 Git。去重台账保留来源身份和抽样画面指纹，
+清理媒体后仍参与去重；历史缺失画面的记录不冒充已完整验证。
+
+## 完整归档工具参考（本次不使用）
 
 迁移包包含代码快照、前端成品、SQLite 业务数据和发布回执、素材与未发布成片、音色录音和校准参考、本地模型、平台浏览器档案、私人网络配置。私有包只给账号所有者本人使用，不进入 Git，也不放入网站 `/storage` 下载目录。密码不写在本文中。
 

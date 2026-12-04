@@ -20,10 +20,12 @@ ASSIGNMENT = re.compile(r'''(?im)^[ \t]*(?:export[ \t]+)?["']?([\w]*(?:password|
 
 def private_path(name):
     p=PurePosixPath(name); low=p.name.lower()
-    if p.name.startswith('short-video-ai-factory-Mac-M3-迁移包.zip'): return True
+    if p.name.startswith(('short-video-ai-factory-Mac-M3-迁移包.zip',
+                          'short-video-ai-factory-Mac-M3-配置包.zip')): return True
     if any(part in PRIVATE_PARTS for part in p.parts): return True
     if p.name.startswith('.env') and p.name!='.env.example': return True
-    if low in {'auth.json','migration-manifest.json','work-metrics.json','cookies.json','storage-state.json'}: return True
+    if low in {'auth.json','migration-manifest.json','configuration-manifest.json','database-settings.json',
+               'history-ledger.json','work-metrics.json','cookies.json','storage-state.json'}: return True
     return (low.endswith(('.db','.db-wal','.db-shm','.sqlite','.sqlite3','.pem','.key','.p12','.pfx','.gpg','.age','.tar.zst'))
             or '解密密钥' in name or 'cookies' in low and low.endswith('.json'))
 

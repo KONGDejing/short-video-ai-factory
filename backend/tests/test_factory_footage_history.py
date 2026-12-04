@@ -54,6 +54,7 @@ def test_signature_cache_survives_source_cleanup(tmp_path,monkeypatch):
 
 @pytest.fixture
 def db(tmp_path,monkeypatch):
+    monkeypatch.setattr(h.settings, 'STORAGE_DIR', tmp_path)
     monkeypatch.setattr(h,'CACHE',tmp_path/'cache');monkeypatch.setattr(h,'ensure_memory_available',lambda:None)
     monkeypatch.setattr(h,'_library_paths',lambda:{})
     engine=create_engine('sqlite://');Base.metadata.create_all(engine,tables=[x.__table__ for x in

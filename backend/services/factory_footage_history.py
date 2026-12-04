@@ -92,7 +92,8 @@ def history_records(db, *, exclude=()):
         records.append({'item_id': item.id, 'title': item.content.get('title') or item.brief.get('title'),
                         'fingerprint': media.get('fingerprint'), 'shots': plan, 'assets': assets,
                         'legacy_export': fallback, 'legacy_hashes': media.get('asset_sha256') or []})
-    return records
+    from services.factory_history_archive import merge_history
+    return merge_history('footage', records, exclude)
 
 
 def _source_identity(record):
