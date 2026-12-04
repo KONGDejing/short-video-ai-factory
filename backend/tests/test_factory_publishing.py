@@ -15,6 +15,11 @@ from services import creator_connector, factory_publishing, factory_service, fac
 
 @pytest.fixture
 def publishing(tmp_path, monkeypatch):
+    # These tests exercise publication state. Real history/visual collision
+    # checks have their own isolated DB and encoded-video regression tests.
+    monkeypatch.setattr(factory_publishing, 'require_fresh_publication', lambda *a: {'passed': True})
+    from services import factory_topic_history
+    monkeypatch.setattr(factory_topic_history, 'require_fresh_topic', lambda *a: {'passed': True})
     # These legacy tests isolate the existing upload/receipt state machine.
     # Current distribution/quota/manual-platform guards have dedicated tests.
     monkeypatch.setattr(factory_publishing, "guard_publication", lambda *args, **kwargs: None)
@@ -680,3 +685,15 @@ def test_kuaishou_old_selected_original_cannot_create_new_account_operation(dist
         with pytest.raises(ValueError, match='没有分配'):
             factory_publishing.begin_publication(db,env.item_id,'prepare','kuaishou')
     env.creator_submit.assert_not_called()
+
+
+def test_repeated_topic_stops_before_any_platform_command(publishing, monkeypatch):
+    from services.factory_topic_history import TopicReuse
+    def reject(*args):
+        raise TopicReuse('同一事件已报道，不得换标题重发')
+    monkeypatch.setattr('services.factory_topic_history.require_fresh_topic', reject)
+    with publishing.sessions() as db:
+        with pytest.raises(TopicReuse, match='同一事件'):
+            factory_publishing.begin_publication(db, publishing.item_id, 'prepare')
+        assert db.query(FactoryPublication).count() == 0
+    publishing.submit.assert_not_called()

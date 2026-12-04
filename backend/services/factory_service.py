@@ -473,6 +473,11 @@ def _make_plan(run_id):
         recent_items = db.query(FactoryItem).filter(FactoryItem.run_id != run_id).order_by(
             FactoryItem.created_at.desc()).limit(40).all()
         recent = [item.content.get('title') or item.brief.get('title', '') for item in recent_items]
+        from services.factory_topic_history import topic_history
+        historical_topics = topic_history(db)
+        recent = list(dict.fromkeys(recent + [row['title'] for row in historical_topics]))
+        from services.factory_footage_history import history_records, identity_conflict
+        used_footage = history_records(db)
         covered_sources = {ref for item in recent_items if item.status == 'completed'
                            for ref in item.brief.get('source_ids', [])}
         slot_ids = run.settings_snapshot.get('release_slot_ids') or []
@@ -612,6 +617,18 @@ def _make_plan(run_id):
                 except (OSError, ValueError) as exc:
                     source["visual_preflight"].update(status="error", error_type=type(exc).__name__, reason=str(exc)[:300])
                     continue
+                # Exclude known originals before asking the researcher to select
+                # a topic. Pixel similarity is checked again before voice/render.
+                unused, reused = [], []
+                for asset in visuals.get('assets', []):
+                    conflict = identity_conflict(asset, used_footage)
+                    if conflict:
+                        reused.append({'asset_id': asset.get('id'), **conflict})
+                    else:
+                        unused.append(asset)
+                visuals = {**visuals, 'assets': unused,
+                           'status': visuals.get('status') if unused else 'historical_footage_only'}
+                source['visual_preflight']['historical_rejections'] = reused
                 source["visual_ready"] = visuals.get("status") == "ready"
                 source["visual_assets"] = [{k: a.get(k) for k in ("id", "sha256", "kind", "description", "topic_tags", "clips", "credit", "width", "height", "fps", "source_resolution")}
                                             for a in visuals.get("assets", [])]
@@ -716,7 +733,7 @@ def _make_plan(run_id):
             'priority_news_source_ids': sorted(priority_ids),
             'platform_topic_feedback': preferred_topics,
             'editorial_priority': '先提近两日有新事实的科技热点。人物决策、市场变化、重大发布与真实演示均可。相近时效和素材条件下优先目标平台近期实测表现较好的方向。已讲过的事件只追有新证据的进展。',
-            "recent_titles": recent, "strategy": STRATEGY,
+            "recent_titles": recent, "historical_topics": historical_topics, "strategy": STRATEGY,
             "topic_coverage": source_coverage,
             "editor_profiles": {k: editor_profile(k) for k in ("producer", "producer2", "producer3")},
             "people_watchlist": people_context(),
@@ -855,7 +872,7 @@ def _make_plan(run_id):
             if preferred:
                 best = min(map(editorial_rank, preferred))
                 shortlist = [i for i in preferred if editorial_rank(i) == best]
-        decision = call_agent(run_id, "director", {"target": target, "production_kind": run.settings_snapshot.get("production_kind", "daily"), "candidates": [candidates[i] for i in shortlist], "recent_titles": recent,
+        decision = call_agent(run_id, "director", {"target": target, "production_kind": run.settings_snapshot.get("production_kind", "daily"), "candidates": [candidates[i] for i in shortlist], "recent_titles": recent, "historical_topics": historical_topics,
             'recent_news_sources_by_candidate': {idx: news_candidates[i] for idx, i in enumerate(shortlist) if i in news_candidates},
             'priority_news_sources_by_candidate': {idx: priority_candidates[i] for idx, i in enumerate(shortlist) if i in priority_candidates},
             'platform_topic_feedback': preferred_topics,
@@ -927,6 +944,9 @@ def _ensure_visual_support(run_id, item_id):
 def _write_and_review(run_id, item_id):
     with SessionLocal() as db:
         item, run = db.get(FactoryItem, item_id), db.get(FactoryRun, run_id)
+        from services.factory_topic_history import require_fresh_topic
+        require_fresh_topic(db, item)
+        db.commit()
         if item.content and item.review.get("approved") is True:
             return
         brief, prior, feedback = item.brief, item.content or {}, item.review or {}
@@ -1333,8 +1353,22 @@ def _render(run_id, item_id):
     if assets:
         from services.factory_montage import validate_assets, require_footage_budget
         assets = validate_assets(assets)
+        from services.factory_footage_history import filter_unused_assets
+        with SessionLocal() as history_db:
+            assets, history_check = filter_unused_assets(history_db, assets, item_id=item_id)
+        emit(run_id, owner, 'historical_footage_check',
+             f"历史素材去重：排除{len(history_check['rejected'])}条已用/相似素材，剩余{len(assets)}条",
+             'completed', {'item_id': item_id, **history_check})
+        if not assets:
+            raise ValueError('历史画面去重后没有新素材；请查找新事件原片，禁止换标题复用已发布片段')
         if target_duration:
             require_footage_budget(assets, max(10, target_duration - 15))
+    # Review the actual script as well as the initial brief, before spending
+    # voice/render resources. Custom renderer paths are rechecked at publication.
+    from services.factory_topic_history import require_fresh_topic
+    with SessionLocal() as topic_db:
+        require_fresh_topic(topic_db, topic_db.get(FactoryItem, item_id))
+        topic_db.commit()
     voice = None
     if visual_style == "tech_montage":
         from services.factory_voice import synthesize_factory_audio, selected_owner_voice

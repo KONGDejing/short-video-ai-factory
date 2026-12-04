@@ -550,8 +550,13 @@
       "xiaohongshu",
       "kuaishou"
     ],
-    "kuaishou_publish_times": ["07:20", "09:00"],
-    "xiaohongshu_publish_times": ["08:10"],
+    "kuaishou_publish_times": [
+      "07:20",
+      "09:00"
+    ],
+    "xiaohongshu_publish_times": [
+      "08:10"
+    ],
     "automatic_cross_platform_reuse": false,
     "editor_daily_quotas": {
       "producer": 4,
@@ -623,5 +628,48 @@
     "owner_attribution": "verified_private_account_burned_into_whole_video",
     "original_sources_preserved": true,
     "identity_storage": "private_runtime_only"
+  },
+  "historical_footage_policy": {
+    "updated_at": "2026-12-04",
+    "cross_work_reuse_allowed": false,
+    "source_retirement": "whole_used_source",
+    "checks": [
+      "source_sha256",
+      "source_origin",
+      "sampled_visual_similarity"
+    ],
+    "unknown_current_provenance": "block",
+    "after_media_cleanup": "retain_source_and_frame_signatures",
+    "exception": "explicit_owner_authorized_same_work_crosspost",
+    "on_conflict": "replace_with_new_sources; never_loop_or_disguise"
+  },
+  "historical_topic_policy": {
+    "updated_at": "2026-12-04",
+    "scope": "all_published_and_produced_history",
+    "compare": "specific_event_and_demo_not_only_title_or_company",
+    "before_script_and_voice": true,
+    "before_publication": true,
+    "owner_blocked_topics": [
+      {
+        "id": "google-live-translation",
+        "required_alias_groups": [
+          [
+            "谷歌",
+            "google",
+            "gemini"
+          ],
+          [
+            "实时",
+            "live"
+          ],
+          [
+            "翻译",
+            "translate",
+            "translation"
+          ]
+        ],
+        "reason": "谷歌实时语音翻译已做过，2026-12-04用户明确取消；不得换模型名重新制作"
+      }
+    ]
   }
 }

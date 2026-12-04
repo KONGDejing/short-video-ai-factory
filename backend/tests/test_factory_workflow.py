@@ -71,6 +71,11 @@ SOURCE = {
 
 @pytest.fixture
 def isolated_factory(tmp_path, monkeypatch):
+    # Novelty history has dedicated DB/model-contract tests; these fixtures
+    # isolate script revision, recovery and packaging without live model calls.
+    monkeypatch.setattr('services.factory_topic_history.require_fresh_topic', lambda *a: {'passed': True})
+    monkeypatch.setattr('services.factory_footage_history.filter_unused_assets',
+                        lambda db, assets, **kw: (assets, {'rejected': []}))
     monkeypatch.setattr(factory_llm.settings, "FACTORY_MODEL_PROVIDER", "anthropic")
     monkeypatch.setattr(factory_resources, "memory_state", lambda **kwargs: {"blocked": False})
     engine = create_engine(f"sqlite:///{tmp_path / 'workflow-test.db'}",

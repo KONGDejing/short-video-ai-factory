@@ -159,3 +159,13 @@ FOOTAGE_QUALITY = '\n画面清晰度：优先获取官方1080P或更高分辨率
 for _role in ('researcher', 'researcher3', 'director', 'producer', 'producer3', 'reviewer', 'publisher'):
     INSTRUCTIONS[_role] += FOOTAGE_QUALITY
 INSTRUCTIONS['director'] += '\n同等时效与可靠性下，优先安排有清晰原片、完整动作与明确新进展的现场科技新闻。沿用抖音4条、快手3条的日常安排；一条评论仅记录为用户反馈，不直接认定题材已经验证成功。'
+
+# Owner rule 2026-12-04: novelty is checked across works, not only inside one cut.
+HISTORY_FOOTAGE_RULE = "\n历史画面禁用：新作品不得复用抖音或快手历史已发布作品中的画面，也不得占用另一条待发布作品已预留的素材。用过的原片先整体排除；不能通过换标题、改口播、裁切、放大、镜像或转码冒充新镜头。先检查后台历史素材指纹与画面对比，再写镜头计划；素材不足换真实新选题并补新原片，禁止循环或拿旧片补产量。已发布成片清理后仍保留指纹、时间码和来源记录。仅用户明确指定同一成片跨平台投稿时沿用该成片，不算新原创。"
+for _history_role in ('director','researcher','researcher3','producer','producer2','producer3','reviewer','publisher'):
+    INSTRUCTIONS[_history_role] += HISTORY_FOOTAGE_RULE
+EDIT_REVIEW_INSTRUCTION += HISTORY_FOOTAGE_RULE
+
+HISTORY_TOPIC_RULE = "\n选题先对照全部历史作品：同一事件、同一演示或能力介绍不能换标题、换模型名再做。公司、人物或领域相同不等于事件相同，但必须说明本期确切的新事件及原始证据；用户明确取消的重复选题直接排除。禁止拿同一新闻换角度凑数。"
+for _history_role in ("director", "researcher", "researcher3", "writer", "producer", "producer2", "producer3", "reviewer"):
+    INSTRUCTIONS[_history_role] += HISTORY_TOPIC_RULE

@@ -452,7 +452,7 @@ def _archive_asset(asset):
 
 
 def record_asset_usage(item_id, media):
-    """Retain the exact source windows used, for deliberate future reuse."""
+    """Retain exact source windows so future works can exclude published footage."""
     path = Path(media.get("edl_path", "")).resolve()
     if not path.is_relative_to(STORAGE.resolve()) or not path.is_file():
         return

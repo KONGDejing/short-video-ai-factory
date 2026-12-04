@@ -11,6 +11,7 @@ from services.factory_distribution import guard_publication, RESERVATION_KEY
 from services.factory_release_plan import AI_DISCLOSURE
 from services.factory_platform_policy import require_automation
 from services.factory_branding import require_owner_attribution
+from services.factory_footage_history import require_fresh_publication
 
 LOCK_DIRECTORY = Path(__file__).resolve().parents[2] / '.runtime'
 
@@ -146,8 +147,11 @@ def begin_publication(db, item_id, action, platform="xiaohongshu"):
     _platform_name(platform)
     directory = LOCK_DIRECTORY
     directory.mkdir(mode=0o700, exist_ok=True)
-    with (directory / f"publication-{platform}.lock").open("a") as lock:
+    # Share the footage reservation lock across platforms: two different works
+    # cannot both pass the history check before either queues its preparation.
+    with (directory / "publication-footage.lock").open("a") as footage_lock, (directory / f"publication-{platform}.lock").open("a") as lock:
         try:
+            fcntl.flock(footage_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError("平台正在安排另一项操作，请稍后继续") from None
@@ -198,6 +202,10 @@ def _begin_publication(db, item_id, action, platform):
         if existing.status == "prepared" and _connection_state(platform).get("prepared_item_id") == item_id:
             return existing
         reuse_job = True
+    # Model review must run before any write/reservation in this transaction:
+    # its audited call counter is committed in a separate DB session.
+    from services.factory_topic_history import require_fresh_topic
+    require_fresh_topic(db, item, platform)
     reservation = guard_publication(db, item, platform, action, timezone_name=config.timezone)
     run = db.get(FactoryRun, item.run_id)
     if platform == 'douyin' and (run.settings_snapshot.get('caption_safety_required')
@@ -210,6 +218,9 @@ def _begin_publication(db, item_id, action, platform):
     if editor_id(item) == "producer2" and item.media.get("voice_profile") not in {"calm_male", "owner_clone"}:
         raise ValueError("未发布论文必须先换成沉稳男声，旧女声版本不会提交")
     validate_publication_media(item.media)
+    history_check = require_fresh_publication(db, item, platform)
+    item.media = {**item.media, 'quality': {**item.media.get('quality', {}),
+                                         'history_reuse_check': history_check}}
     require_paper_publication(item.content, item.brief, item.media)
     if action == "publish":
         prepared = db.query(FactoryPublication).filter_by(item_id=item_id, platform=platform, action="prepare").first()

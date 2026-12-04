@@ -103,6 +103,7 @@ def test_official_model_index_reads_at_most_two_articles_and_requires_original_d
     fetch = Mock(side_effect=lambda url: (pages[url], url))
     monkeypatch.setattr(research, '_fetch_url', fetch)
     monkeypatch.setattr(research, '_utcnow', lambda: now)
+    monkeypatch.setattr(research, '_load_equipment_leads', lambda now: ([], None))
     monkeypatch.setattr(research, '_load_feed', lambda *args: ([], None))
     monkeypatch.setattr(research, '_load_daily_papers', lambda now: ([], None))
     monkeypatch.setattr(research, '_load_source', lambda row: (dict(row), None))

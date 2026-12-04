@@ -102,6 +102,9 @@ def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=Fals
         if references:
             payload = {**payload, 'style_references': references}
     instruction = EDIT_REVIEW_INSTRUCTION if agent_id == "reviewer" and payload.get("task_mode") == "edit_review" else INSTRUCTIONS[agent_id]
+    if agent_id == 'reviewer' and payload.get('task_mode') == 'topic_novelty':
+        from services.factory_topic_history import INSTRUCTION as TOPIC_NOVELTY_INSTRUCTION
+        instruction = TOPIC_NOVELTY_INSTRUCTION
     if agent_id in EDITOR_IDS and payload.get("task_mode") == "visual_match":
         instruction = VISUAL_MATCH_INSTRUCTION
     if agent_id == "director" and payload.get("task_mode") == "hook_plan":
