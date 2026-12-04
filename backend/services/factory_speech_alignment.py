@@ -40,6 +40,16 @@ def original_text_cues(script, words, duration, *, scene_anchors=(), min_similar
     score = comparison.ratio()
     if not expected or score < min_similarity:
         raise ValueError(f'配音回听与原稿匹配不足（{score:.1%}），暂停换入成片，需核对漏读或读错')
+    # A long narration can still score above 95% while repeating an entire
+    # phrase. Check unexpected nearby repetitions separately from similarity.
+    for operation, _, _, first, last in comparison.get_opcodes():
+        if operation not in {'insert', 'replace'} or last - first < 6:
+            continue
+        extra = heard[first:last]
+        neighbors = (heard[max(0, first - 40):first], heard[last:last + 40])
+        if any(SequenceMatcher(None, extra, neighbor, autojunk=False)
+               .find_longest_match().size >= 6 for neighbor in neighbors):
+            raise ValueError('配音回听发现疑似重复口播，暂停换入成片；请核对原音频并修复重复短语')
     times = [None]*len(expected)
     for block in comparison.get_matching_blocks():
         times[block.a:block.a+block.size] = heard_times[block.b:block.b+block.size]
@@ -100,8 +110,11 @@ def align_audio(script, audio_path, directory, *, scene_anchors=(), model=None):
                                  word_timestamps=True,initial_prompt='术语：'+ '、'.join(terms[:25]))
     words = [{'text':w.word,'start':w.start,'end':w.end} for s in segments for w in s.words or []]
     duration = _duration(audio_path)
-    cues,quality = original_text_cues(script,words,duration,scene_anchors=scene_anchors)
+    # Keep timestamp evidence even when alignment rejects the narration, so a
+    # reviewer can locate a repeated phrase without another full transcription.
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
+    (directory/'asr-words.json').write_text(json.dumps(words,ensure_ascii=False,indent=2))
+    cues,quality = original_text_cues(script,words,duration,scene_anchors=scene_anchors)
     subtitle=directory/'aligned-subtitles.ass';timings=directory/'aligned-speech-timings.json'
     _subtitles(cues,duration,subtitle)
     timings.write_text(json.dumps(cues,ensure_ascii=False,indent=2))
