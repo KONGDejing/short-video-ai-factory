@@ -41,3 +41,13 @@ def test_copyable_manual_descriptions_are_short_on_each_short_video_platform():
 def test_old_multiline_copy_is_delivered_as_one_continuous_paragraph():
     text=caption_text('拿稳工具，就算会用了吗？\n\n内容由AI生成',['机器人','具身智能'])
     assert text=='拿稳工具，就算会用了吗？ 内容由AI生成 #机器人 #具身智能'
+
+
+def test_short_news_source_credit_survives_compaction_and_recompaction():
+    variant={'title':'智能化枪械亮相航展',
+             'caption':'来源央视军事｜智能化枪械亮相航展。',
+             'tags':['中国航展','智能装备']}
+    caption,tags=compact_douyin_caption(variant)
+    assert caption.startswith(variant['caption'])
+    assert len(caption_text(caption,tags))<=50
+    assert compact_douyin_caption({**variant,'caption':caption,'tags':tags})==(caption,tags)

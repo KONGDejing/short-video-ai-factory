@@ -22,7 +22,10 @@ def compact_douyin_caption(variant):
         if not isinstance(value,str):continue
         for paragraph in value.splitlines():
             paragraph=re.sub(r'[#＃][^\s#＃]+','',paragraph).replace(AI_LABEL,'').strip()
-            if not paragraph or paragraph.startswith(('来源','AI辅助','http')):continue
+            # A short source credit is part of the public caption, including
+            # when it leads a news excerpt. Do not silently replace it with
+            # the title and lose attribution.
+            if not paragraph or paragraph.startswith(('AI辅助','http')):continue
             match=re.search(r'[。！？!?]',paragraph)
             candidates.append(paragraph[:match.end()] if match else paragraph)
             break

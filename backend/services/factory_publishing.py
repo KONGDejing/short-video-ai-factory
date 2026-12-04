@@ -255,7 +255,11 @@ def _begin_publication(db, item_id, action, platform):
         elif platform in {'kuaishou', 'xiaohongshu'}:
             from services.factory_short_caption import compact_douyin_caption
             caption, tags = compact_douyin_caption(variant)
-            caption = f"{caption.rstrip()} {AI_DISCLOSURE}"
+            # The compact caption already includes an AI label. Kuaishou
+            # also uses original-source audio: never add a second blanket
+            # declaration claiming that its narration was AI-generated.
+            if platform == 'xiaohongshu':
+                caption = f"{caption.rstrip()} {AI_DISCLOSURE}"
             if platform == 'kuaishou':
                 tags = tags[:4]
         payload.update(video_path=variant.get("video_path") or item.media["video_path"],

@@ -545,7 +545,9 @@ def test_automatic_platform_uses_final_export_and_ai_disclosure(distribution_pub
         final, cover = tmp_path / 'complete.mp4', tmp_path / 'finished-cover.png'
         final.write_bytes(b'approved export with branded opening')
         cover.write_bytes(b'approved lettered cover')
-        item.packages = [{**p, 'video_path': str(final), 'cover_path': str(cover)} if p['platform'] == destination else p for p in item.packages]
+        item.packages = [{**p, 'video_path': str(final), 'cover_path': str(cover),
+                          'caption': '来源央视军事｜智能化枪械亮相航展。'}
+                         if p['platform'] == destination else p for p in item.packages]
         db.commit()
         with pytest.raises(AutomationDisabled):
             factory_publishing.begin_publication(db, item.id, 'prepare', 'bilibili')
@@ -567,6 +569,10 @@ def test_automatic_platform_uses_final_export_and_ai_disclosure(distribution_pub
         assert action == 'prepare'
         assert payload['video_path'] == str(final) and payload['cover_path'] == str(cover)
         assert payload['ai_generated'] is True and '内容由AI生成' in payload['caption']
+        if destination in {'douyin', 'kuaishou'}:
+            assert '来源央视军事' in payload['caption']
+            assert payload['caption'].count('内容由AI生成') == 1
+            assert '配音' not in payload['caption']
 
 
 def test_douyin_missing_final_export_does_not_silently_upload_source_montage(distribution_publishing):
