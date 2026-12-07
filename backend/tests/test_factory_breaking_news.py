@@ -58,12 +58,33 @@ def test_watch_does_not_fetch_again_until_next_hour(db, monkeypatch):
     monkeypatch.setattr(database, 'SessionLocal', sessionmaker(bind=db.get_bind()))
     monkeypatch.setattr(factory_resources, 'memory_state', lambda: {'blocked': False})
     monkeypatch.setattr(factory_research, '_load_feed', lambda *_: ([], None))
+    monkeypatch.setattr(factory_research, '_load_equipment_leads', lambda *_: ([], None))
     collect = Mock(return_value={'sources': [source(NOW)], 'warnings': []})
     monkeypatch.setattr(factory_news_intake, 'collect_company_news', collect)
     assert hot.scan_if_due(NOW)['new_events'] == 1
     assert hot.scan_if_due(NOW + timedelta(minutes=59)) is None
     assert hot.scan_if_due(NOW + timedelta(hours=1))['new_events'] == 0
     assert collect.call_count == 2
+
+
+def test_airshow_hourly_watch_fetches_body_and_preserves_source_failures(db, monkeypatch):
+    import database
+    from services import factory_news_intake, factory_research, factory_resources
+    monkeypatch.setattr(database, 'SessionLocal', sessionmaker(bind=db.get_bind()))
+    monkeypatch.setattr(factory_resources, 'memory_state', lambda: {'blocked': False})
+    monkeypatch.setattr(factory_research, '_load_feed', lambda *_: ([], None))
+    monkeypatch.setattr(factory_news_intake, 'collect_company_news', lambda **kw: {'sources': [], 'warnings': []})
+    lead = {**source(NOW, title='歼-35A真机近距离亮相'),
+            'url': 'https://military.cctv.com/2026/11/24/ARTInews.shtml', 'airshow_lead': True}
+    monkeypatch.setattr(factory_research, '_load_equipment_leads', lambda *_: ([lead], None))
+    monkeypatch.setattr(factory_research, '_load_source', lambda row: (None, '正文读取失败'))
+    assert hot.scan_if_due(NOW)['new_events'] == 0
+    assert db.query(FactoryWorkOrder).filter_by(kind=hot.KIND).count() == 0
+    monkeypatch.setattr(factory_research, '_load_source', lambda row: (dict(row), None))
+    report = hot.scan_if_due(NOW + hot.INTERVAL)
+    assert report['equipment_source_count'] == report['new_events'] == 1
+    assert db.query(FactoryWorkOrder).filter_by(kind=hot.KIND).one().owner == 'producer'
+    assert hot._priority({**lead, 'url': 'https://www.bbc.com/news/test'}, NOW) is None
 
 
 def test_rush_advances_matching_regular_slot_without_adding_a_daily_original(db):

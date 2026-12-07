@@ -9,6 +9,16 @@ from services import factory_research as research
 
 
 class ResearchTests(unittest.TestCase):
+    def test_airshow_description_discovers_headlines_without_generic_equipment_words(self):
+        url = 'https://military.cctv.com/2026/12/07/ARTIshow.shtml'
+        rows = [{'title': '地面“炸弹卡车”来了', 'description': '中国航展现场公开展示',
+                 'url': url, 'dateTime': '2026-12-07 09:00'}]
+        with patch.object(research, '_fetch_url', return_value=(json.dumps({'rollData': rows}), url)):
+            found, warning = research._load_equipment_leads(datetime(2026, 12, 7, 2, tzinfo=timezone.utc))
+        self.assertIsNone(warning)
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0]['airshow_lead'])
+
     def test_equipment_leads_use_beijing_dates_and_only_recent_official_topics(self):
         url = 'https://military.cctv.com/2026/12/03/robot.shtml'
         rows = [

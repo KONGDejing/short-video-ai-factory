@@ -62,6 +62,9 @@ def _priority(source, now):
         return None
     if is_major_event(source):
         return 'producer3', published
+    if (source.get('airshow_lead') is True and urlsplit(source['url']).hostname in
+            {'military.cctv.com', 'military.cctv.cn', 'news.cctv.com', 'news.cctv.cn'}):
+        return 'producer', published
     if TECH_LAUNCH.search(source.get('title') or ''):
         return 'producer', published
     return None
@@ -92,6 +95,7 @@ def record_scan(db, now, result):
     watch.evidence = {'checked_at': now.isoformat(), 'new_events': discovered,
                       'source_count': len(result['sources']), 'warning_count': len(result.get('warnings', [])),
                       'press_lead_count': result.get('press_lead_count', 0),
+                      'equipment_source_count': result.get('equipment_source_count', 0),
                       'result': 'scanned' if result['sources'] else 'sources_unavailable'}
     db.commit()
     return watch.evidence
@@ -100,7 +104,7 @@ def record_scan(db, now, result):
 def scan_if_due(now=None):
     from database import SessionLocal
     from services.factory_news_intake import collect_company_news
-    from services.factory_research import _load_feed, _parse_date
+    from services.factory_research import _load_feed, _parse_date, _load_equipment_leads, _load_source
     from services.factory_resources import memory_state
 
     now = now or datetime.now(timezone.utc)
@@ -117,6 +121,19 @@ def scan_if_due(now=None):
                  if (published := _parse_date(row.get('published_at'))) and now - FRESHNESS <= published <= now]
     # Press headlines only order retrieval. A dated first-party original is needed to start production.
     result = collect_company_news(limit=14, search_hints=headlines)
+    equipment, warning = _load_equipment_leads(now)
+    result['warnings'].extend([warning] if warning else [])
+    # The index supplies discovery/date only; verify the article before work.
+    verified = []
+    with ThreadPoolExecutor(max_workers=2) as network:
+        for row, (source, issue) in zip(equipment, network.map(_load_source, equipment)):
+            if source:
+                verified.append({**source, 'equipment_lead': True,
+                                 'airshow_lead': row.get('airshow_lead', False)})
+            if issue:
+                result['warnings'].append(issue)
+    result['sources'].extend(verified)
+    result['equipment_source_count'] = len(verified)
     result['press_lead_count'] = len(headlines)
     result['warnings'].extend(warning for _, warning in feeds if warning)
     with SessionLocal() as db:

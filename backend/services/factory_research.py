@@ -345,7 +345,8 @@ def _load_equipment_leads(now):
             if not isinstance(row, dict):
                 continue
             title = row.get('title', '')
-            if not isinstance(title, str) or not re.search(r'机器人|机器狼|机器狗|无人装备|无人机|无人船|无人艇|航展.*(?:装备|战机|无人)|(?:装备|无人).*航展', title):
+            description = row.get('description', '')
+            if not isinstance(title, str) or not re.search(r'机器人|机器狼|机器狗|无人装备|无人机|无人船|无人艇|航展', title + ' ' + (description if isinstance(description, str) else '')):
                 continue
             try:
                 url = _validated_url(row.get('url', ''))
@@ -358,6 +359,7 @@ def _load_equipment_leads(now):
                 continue
             found[url] = {'title': title, 'url': url, 'kind': 'news', 'published_at': _iso(published),
                           'equipment_lead': True,
+                          'airshow_lead': '航展' in title or '航展' in str(description),
                           'evidence_scope': '央视公开装备报道；按原文区分试验、展会演示与正式应用，尚未核验或下载对应视频'}
         return sorted(found.values(), key=lambda row: row['published_at'], reverse=True)[:4], None
     except Exception as exc:

@@ -169,3 +169,11 @@ EDIT_REVIEW_INSTRUCTION += HISTORY_FOOTAGE_RULE
 HISTORY_TOPIC_RULE = "\n选题先对照全部历史作品：同一事件、同一演示或能力介绍不能换标题、换模型名再做。公司、人物或领域相同不等于事件相同，但必须说明本期确切的新事件及原始证据；用户明确取消的重复选题直接排除。禁止拿同一新闻换角度凑数。"
 for _history_role in ("director", "researcher", "researcher3", "writer", "producer", "producer2", "producer3", "reviewer"):
     INSTRUCTIONS[_history_role] += HISTORY_TOPIC_RULE
+
+STORYBOARD_RULE = '''
+分镜交付：先交逐镜表再渲染。每镜登记时间线起止、章节、镜头功能、主体动作、景别、原片来源与入出点、对应原声或口播、屏幕文字、转场理由。先用全景建立主体，再按实际素材展示细节、动作和结果；没有的景别或效果不编造。转场落在句意或动作完成处，不机械按秒切割，不错配装备、不切断问答、不用重复画面或慢放凑时长。
+用户指定的航展合集覆盖普通150秒默认值：至少300秒，飞机实拍封面，中上大字“珠海航展合集”；每章约2秒标题再接同一装备实拍与完整介绍，14秒是示例而非所有章节固定时长。保留真实来源标识、现场原声和字幕安全区，按章节检查音画对应。栏目可统一，具体镜头不能套用。审核逐章核对来源时间码与成片时间线。
+'''
+for _storyboard_role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'):
+    INSTRUCTIONS[_storyboard_role] += STORYBOARD_RULE
+EDIT_REVIEW_INSTRUCTION += STORYBOARD_RULE
