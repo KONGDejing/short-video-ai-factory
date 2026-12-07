@@ -77,12 +77,17 @@ def deterministic_check(current, history):
 
 def require_fresh_topic(db, item, platform=None):
     if platform:
-        from services.factory_makeup import authorized_owner_crosspost
+        from services.factory_makeup import authorized_owner_crosspost, authorized_owner_compilation
         from services.factory_distribution import local_day
         from services.factory_service import get_config
         today = local_day(datetime.now(timezone.utc), get_config(db).timezone)
         if authorized_owner_crosspost(db, item, platform, today):
             return {'passed': True, 'exception': 'explicit_owner_same_work_crosspost'}
+        if authorized_owner_compilation(db, item, platform, today):
+            # This is explicitly a compilation, not a claim of a new event.
+            # Owner-cancelled topics and all footage/media gates still apply.
+            deterministic_check(snapshot(db, item), [])
+            return {'passed': True, 'exception': 'explicit_owner_topic_compilation'}
     current = snapshot(db, item)
     history = topic_history(db, exclude={item.id})
     deterministic_check(current, history)

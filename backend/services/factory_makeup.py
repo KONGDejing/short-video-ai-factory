@@ -5,6 +5,31 @@ from zoneinfo import ZoneInfo
 from models.factory import FactoryItem, FactoryPublication, FactoryRelease, FactoryWorkOrder
 
 
+def authorized_owner_compilation(db, item, platform, release_day):
+    """A named, reviewed compilation may revisit a topic, never bypass footage QC."""
+    from pathlib import Path
+    from services.factory_branding import file_sha256
+    from services.factory_media import _probe
+    if platform not in {'douyin', 'kuaishou'}:
+        return False
+    order = db.get(FactoryWorkOrder, f'owner-compilation:{item.id}')
+    if not order or order.kind != 'owner_compilation' or order.status != 'authorized':
+        return False
+    evidence, media, review = order.evidence or {}, item.media or {}, item.review or {}
+    if (evidence.get('day') != release_day or evidence.get('item_id') != item.id
+            or evidence.get('platform') != platform or not str(evidence.get('owner_request') or '').strip()
+            or media.get('renderer_kind') != 'official_news_chapter_compilation'
+            or review.get('approved') is not True):
+        return False
+    try:
+        video, edl = Path(media['video_path']), Path(media['edl_path'])
+        return bool(file_sha256(video) == evidence['video_sha256'] == review['delivery_sha256']
+                    and file_sha256(edl) == evidence['edl_sha256']
+                    and float(_probe(video)['format']['duration']) >= 300)
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def authorized_owner_extra(db, item, platform, release_day, *, include_completed=False):
     """A dated, item-specific owner request can add one post beyond routine quotas."""
     if platform not in {'douyin', 'kuaishou'}:
