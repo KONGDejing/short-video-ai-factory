@@ -204,6 +204,8 @@ def _begin_publication(db, item_id, action, platform):
         reuse_job = True
     # Model review must run before any write/reservation in this transaction:
     # its audited call counter is committed in a separate DB session.
+    from services.factory_continuity import require_chapter_continuity
+    require_chapter_continuity(item.media or {})
     from services.factory_topic_history import require_fresh_topic
     require_fresh_topic(db, item, platform)
     reservation = guard_publication(db, item, platform, action, timezone_name=config.timezone)
