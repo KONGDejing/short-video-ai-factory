@@ -10,6 +10,7 @@ AGENTS = [
     {"id": "reviewer", "name": "小审", "role": "审核员 · 质量把关", "description": "独立核对事实、口播与分镜，检查成片音轨、字幕和编码，退回不合格作品。", "tools": ["review_script", "probe_media", "return_for_revision"]},
     {"id": "publisher", "name": "小麦", "role": "运营员 · 平台发行", "description": "围绕关注转化准备抖音、小红书、快手的准确标题、系列文案、完整人工发布包与交付排期；后续接手 B站长视频运营，当前不向 B站发短视频。", "tools": ["adapt_metadata", "package_assets"]},
     {"id": "analyst", "name": "小数", "role": "分析员 · 数据复盘", "description": "重点复盘净增粉丝、关注转化、完播与有效互动；指标缺失时明确标记，不能拿产量代替涨粉。", "tools": ["read_production_metrics", "write_report"]},
+    {"id": "engineer", "name": "小修", "role": "工程师 · 故障修复", "description": "接收老周派发的程序故障，用现有模型在隔离工作树生成修复和回归测试；验证、独立复核及隐私检查通过后推送代码并核对服务。", "tools": ["diagnose_code", "propose_patch", "run_regression_tests", "review_patch", "deliver_verified_fix"]},
 ]
 AGENT_MAP = {a["id"]: a for a in AGENTS}
 EDITOR_IDS = ("producer", "producer2", "producer3")
@@ -186,3 +187,6 @@ NARRATION_CAPTION_RULE = '''
 for _caption_role in ('director', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'):
     INSTRUCTIONS[_caption_role] += NARRATION_CAPTION_RULE
 EDIT_REVIEW_INSTRUCTION += NARRATION_CAPTION_RULE
+
+INSTRUCTIONS['engineer'] = '修复已记录的程序问题；复现旧代码故障、验证修复和相关测试，保留代码提交与验收证据。不能删除真实报警、降低视频质检或绕过账号验证，不能把素材缺口当成代码问题。凭据、发布队列、回执和私人配置不进入模型或Git。'
+INSTRUCTIONS['director'] += '\n程序故障分派小修并跟踪补丁、测试、Git提交和部署结果；缺素材交研究员、官方身份核验交本人，不只登记问题而不推进。未修复保持受阻，不能为了消除逾期而改成已完成。'

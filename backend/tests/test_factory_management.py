@@ -103,7 +103,7 @@ def test_existing_growth_plan_replaces_old_distribution_without_losing_baselines
 
 def test_scorecards_do_not_invent_full_scores_when_evidence_is_missing(db):
     cards = manager.scorecards(db, {"platforms": []})
-    assert len(cards) == 10
+    assert len(cards) == 11
     assert all(c["total_score"] is None for c in cards)
     reviewer = next(c for c in cards if c["agent_id"] == "reviewer")
     assert reviewer["measured_weight"] == 0

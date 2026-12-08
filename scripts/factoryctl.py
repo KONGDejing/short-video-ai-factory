@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "short-video-ai-factory"
 CREATOR_PLATFORMS = ("douyin", "kuaishou", "bilibili")
 UNITS = [f"{PREFIX}-{role}.service" for role in
-         ("api", "worker", "scheduler", "operations", "references")]
+         ("api", "worker", "scheduler", "operations", "references", "repairs")]
 LEGACY_UNITS = [f"{PREFIX}-xiaohongshu.service",
                 *(f"{PREFIX}-creator-{platform}.service" for platform in CREATOR_PLATFORMS)]
 ALL_UNITS = [*UNITS, *LEGACY_UNITS]
@@ -41,6 +41,7 @@ def install(port):
         "scheduler": f"{python} -m services.factory_scheduler",
         "operations": f"{python} -m services.factory_operations",
         "references": f"{python} -m services.reference_watch",
+        "repairs": f"{python} -m services.factory_code_repair",
     }
     for role, command in commands.items():
         unit = directory / f"{PREFIX}-{role}.service"

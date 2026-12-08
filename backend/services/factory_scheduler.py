@@ -21,6 +21,11 @@ def serve():
                 if scan is None or scan.done():
                     if scan is not None and scan.exception():
                         logging.error('Hourly technology news check failed: %s', type(scan.exception()).__name__)
+                        try:
+                            from services.factory_code_repair import report_exception
+                            report_exception(scan.exception(), '每小时热点巡检')
+                        except Exception:
+                            logging.error('Could not persist hourly-news repair task')
                     scan = network.submit(scan_if_due)
                 try:
                     schedule_factory.run()

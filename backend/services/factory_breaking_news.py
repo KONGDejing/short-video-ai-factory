@@ -95,6 +95,8 @@ def record_scan(db, now, result):
     watch.evidence = {'checked_at': now.isoformat(), 'new_events': discovered,
                       'source_count': len(result['sources']), 'warning_count': len(result.get('warnings', [])),
                       'press_lead_count': result.get('press_lead_count', 0),
+                      'reference_lead_count': len(result.get('reference_leads', [])),
+                      'reference_leads': result.get('reference_leads', []),
                       'equipment_source_count': result.get('equipment_source_count', 0),
                       'result': 'scanned' if result['sources'] else 'sources_unavailable'}
     db.commit()
@@ -119,8 +121,15 @@ def scan_if_due(now=None):
         feeds = list(network.map(lambda url: _load_feed(url, now), PRESS_FEEDS))
     headlines = [row['title'] for rows, _ in feeds for row in rows
                  if (published := _parse_date(row.get('published_at'))) and now - FRESHNESS <= published <= now]
+    from services.reference_watch import recent_news_leads
+    with SessionLocal() as db:
+        reference_leads = recent_news_leads(db, now)
+    # Weekly roundups can reveal leads, but their upload date does not make
+    # every event fresh. Only verified first-party sources reach record_scan.
+    reference_hints = [line for row in reference_leads for line in row['title'].splitlines() if line.strip()][:20]
     # Press headlines only order retrieval. A dated first-party original is needed to start production.
-    result = collect_company_news(limit=14, search_hints=headlines)
+    result = collect_company_news(limit=14, search_hints=reference_hints + headlines[:20])
+    result['reference_leads'] = reference_leads
     equipment, warning = _load_equipment_leads(now)
     result['warnings'].extend([warning] if warning else [])
     # The index supplies discovery/date only; verify the article before work.

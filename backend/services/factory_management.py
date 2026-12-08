@@ -40,6 +40,7 @@ UPGRADES = {
 }
 UPGRADES["producer2"] = "真实论文PPT讲解，保留原文、方法图和实验结果高亮；沉稳男声，研究条件与局限讲清楚。"
 UPGRADES["producer3"] = "为自己负责的视频打磨开场、转折和结尾；热点画面标明事件出处与时间，不能靠无关镜头制造刺激。"
+UPGRADES['engineer'] = '以可复现的故障、回归测试、代码提交和部署证据验收；不能通过隐藏失败或降低质量要求消除报警。'
 
 
 def _delivery_policy(config=None):
@@ -190,7 +191,7 @@ def sync_work_orders(db, state, analytics, now):
             count = int(db.get(FactoryDailyReport, str(local.date())) is not None)
         order.title, order.acceptance = title, acceptance
         order.status = "completed" if required and count >= required else "in_progress" if count else "pending"
-        order.evidence = {"done": count, "required": required, "checked_at": now.isoformat()}
+        order.evidence = {**(order.evidence or {}), "done": count, "required": required, "checked_at": now.isoformat()}
     planned_hooks = [i for i in items if i.run_id in current_run_ids and (i.status != "completed" or i.brief.get("engagement_plan"))]
     key = f"daily:{local.date()}:director-hooks"
     order = db.get(FactoryWorkOrder, key)
@@ -216,7 +217,7 @@ def sync_work_orders(db, state, analytics, now):
             title=alert["message"][:190], acceptance=alert["next_action"],
             due_at=now.astimezone(timezone.utc).replace(tzinfo=None) + timedelta(hours=2),
             status="blocked", evidence={"blocker": alert["message"], "item_id": alert.get("item_id"),
-                                       'editor_id': alert.get('editor_id'), 'day': alert.get('day'),
+                                       'editor_id': alert.get('editor_id'), 'day': alert.get('day'), 'run_id': alert.get('run_id'),
                                        "checked_at": now.isoformat()}))
     for order in db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind == "issue", FactoryWorkOrder.status != "completed"):
         identifier = order.key.rsplit(":", 1)[-1]
@@ -227,6 +228,9 @@ def sync_work_orders(db, state, analytics, now):
         elif order.key.startswith("issue:publication:"):
             job = db.get(FactoryPublication, identifier)
             resolved = bool(job and job.status == "submitted")
+        elif order.key.startswith('issue:planning:'):
+            run = db.get(FactoryRun, identifier)
+            resolved = bool(run and run.status == 'completed' and run.completed_count >= run.target_count)
         elif order.key.startswith('issue:coverage:'):
             resolved = (order.evidence.get('day') == str(local.date())
                 and sum(editor_id(item) == order.evidence.get('editor_id') for item in items) >= quotas.get(order.evidence.get('editor_id'), DAILY_TARGET))
@@ -234,6 +238,7 @@ def sync_work_orders(db, state, analytics, now):
             order.status = "completed"
             order.evidence = {**order.evidence, "blocker": None,
                 "resolution": ('已补齐岗位选题，成片仍须单独验收' if order.key.startswith('issue:coverage:')
+                    else "原批次已完成，保留失败与恢复记录" if order.key.startswith('issue:planning:')
                     else "已取得约150秒成片" if order.key.startswith("issue:production:") else "已取得官方提交回执，公开状态仍以审核为准"),
                 "checked_at": now.isoformat()}
     # Separate long-form work orders cannot enter the short-video release queue.
@@ -254,10 +259,15 @@ def sync_work_orders(db, state, analytics, now):
 
 def work_orders(db, now=None):
     now = now or datetime.utcnow()
-    rows = db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind != 'discipline', FactoryWorkOrder.due_at >= now - timedelta(days=1)).order_by(FactoryWorkOrder.due_at).limit(40).all()
+    # Keep all of yesterday visible, including its 05:00 tasks after noon.
+    local = now.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Asia/Shanghai'))
+    cutoff = (local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
+    rows = db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind != 'discipline', or_(
+        FactoryWorkOrder.due_at >= cutoff,
+        (FactoryWorkOrder.kind == 'code_repair') & (FactoryWorkOrder.status != 'completed'))).order_by(FactoryWorkOrder.due_at).limit(100).all()
     return [{"key": r.key, "kind": r.kind, "owner": r.owner, "title": r.title, "acceptance": r.acceptance,
              "due_at": r.due_at.replace(tzinfo=timezone.utc).isoformat(), "status": r.status,
-             "overdue": r.status != "completed" and now > r.due_at, "evidence": r.evidence} for r in rows]
+             "overdue": r.status not in {"completed", "cancelled", "canceled", "not_applicable", "expired"} and now > r.due_at, "evidence": r.evidence} for r in rows]
 
 
 def record_director_demerit(db, *, decision_id, reason, evidence=None, now=None):
@@ -358,6 +368,12 @@ def scorecards(db, analytics):
         data[owner] = [_score("实际时长验收", 25, ratio(sum(abs(float(i.media.get("duration", 0)) - runs[i.run_id].settings_snapshot["target_duration_seconds"]) <= 15 for i in own_timed), len(own_timed)), "仅核验本人完成作品的实际时长", len(own_timed)),
                        _score("素材描述对齐审核", 25, ratio(sum(i.content.get("editorial_review", {}).get("approved") is True for i in own_complete), len(own_complete)), "仅核验本人的分镜审核结果，不等于成片逐帧验收", len(own_complete)),
                        pending("成片逐帧语义与听感抽检", 30), pending("平台观看体验", 20)]
+    repairs = db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind == 'code_repair', FactoryWorkOrder.created_at >= cutoff).all()
+    data['engineer'] = [
+        _score('回归测试验收', 40, ratio(sum(r.evidence.get('tests_passed') is True for r in repairs), len(repairs)), '旧代码复现失败，修复后相关测试通过', len(repairs)),
+        _score('代码复核与交付', 30, ratio(sum(r.evidence.get('pushed') is True and r.evidence.get('review', {}).get('approved') is True for r in repairs), len(repairs)), '独立复核及隐私检查通过后推送', len(repairs)),
+        _score('服务部署验收', 30, ratio(sum(r.status == 'completed' and r.evidence.get('deployed') is True for r in repairs), len(repairs)), '不打断在途任务，刷新服务后核对运行状态', len(repairs)),
+    ]
     return [{"agent_id": agent, "checks": checks, "earned": round(sum(c["earned"] or 0 for c in checks), 1),
              "measured_weight": sum(c["weight"] for c in checks if c["earned"] is not None),
              "total_score": round(sum(c["earned"] for c in checks), 1) if all(c["earned"] is not None for c in checks) else None,

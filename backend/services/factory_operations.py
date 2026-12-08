@@ -26,8 +26,9 @@ ASSIGNMENTS = {
     "producer2": "每周单独人工交付2条论文解读，标注原文与结果，使用沉稳男声",
     "producer3": "独立完成分配的视频，重点打磨热点故事与剪辑节奏，核对事件画面和口播",
     "reviewer": "核查事实与观点边界、画面证据、完整口播和实际成片时长",
-    "publisher": "按排期提交抖音4条、快手2条、小红书1条，核对AI声明和平台回执",
+    "publisher": "按当前启用排期提交抖音4条、快手3条，核对AI声明和平台回执",
     "analyst": "轮询已授权的作品数据，按各平台同龄作品播放比较题材，每轮向老周提供选题依据",
+    "engineer": "修复真实程序故障；复现、修改、测试、独立复核、推送和服务验证，保留完整处理证据",
 }
 
 
@@ -68,6 +69,8 @@ def overview(db, now=None):
     day_runs = db.query(FactoryRun).filter(or_(
         (FactoryRun.created_at >= start) & (FactoryRun.created_at < start + timedelta(days=1)),
         FactoryRun.id.in_({i.run_id for i in items}))).all()
+    from services.factory_management_followup import planning_failure_alerts, day_delivery
+    alerts.extend(planning_failure_alerts(db, day_runs))
     daily_ids = {r.id for r in day_runs if r.settings_snapshot.get('production_kind','daily') == 'daily'}
     items = [i for i in items if i.run_id in daily_ids]
     current_runs = {r.id for r in day_runs if r.settings_snapshot.get('distribution_policy') == POLICY
@@ -139,6 +142,7 @@ def overview(db, now=None):
     from services.factory_breaking_news import overview as breaking_overview
     result["management"] = management_overview(db, metrics)
     result['breaking_news'] = breaking_overview(db)
+    result['actual_delivery'] = day_delivery(db, str(now.date()))
     return result
 
 
@@ -147,6 +151,10 @@ def patrol(db, now=None):
     state = overview(db, now)
     from services.factory_management import sync_work_orders
     sync_work_orders(db, state, factory_analytics.overview(db), now)
+    from services.factory_management_followup import reconcile_daily_followup
+    state['delivery_days'] = reconcile_daily_followup(db, now)
+    from services.factory_management import overview as management_overview
+    state['management'] = management_overview(db, factory_analytics.overview(db))
     PRIVATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     data = {"last_patrol_at": now.isoformat(), "open_alerts": len(state["alerts"]), "status": "running"}
     temp = PRIVATE / "heartbeat.tmp"
@@ -189,8 +197,13 @@ def serve():
                             data = {"status": "unavailable", "message": f"官方数据采集未完成（{type(exc).__name__}），保留上次数据并标记过期"}
                         factory_analytics.save_snapshot(db, platform, data)
                         patrol(db)
-            except Exception:
+            except Exception as exc:
                 logging.exception("Director patrol failed; retained last state")
+                try:
+                    from services.factory_code_repair import report_exception
+                    report_exception(exc, '老周管理巡检')
+                except Exception:
+                    logging.error('Could not persist code repair; retained application error log')
             time.sleep(30)
 
 

@@ -235,6 +235,12 @@ def check_watch(blogger_id):
                 w.status = 'paused_memory' if isinstance(error, MemoryPressure) else 'blocked'
                 w.error_message = str(error)[:900] if isinstance(error, (ValueError, MemoryPressure)) else f'对标检查未完成（{type(error).__name__}），保留上次有效分析。'
                 db.commit()
+        if not isinstance(error, (ValueError, MemoryPressure)):
+            try:
+                from services.factory_code_repair import report_exception
+                report_exception(error, '对标博主巡检')
+            except Exception:
+                pass  # Existing failure remains visible on the watch itself.
 
 
 def reference_brief(agent_id, session_factory=None):
@@ -261,6 +267,41 @@ def reference_brief(agent_id, session_factory=None):
             for w, dna, b in rows]
 
 
+def recent_news_leads(db, now, limit=20):
+    """Cached, author-verified headlines are discovery hints, never news proof."""
+    moment = now.astimezone(timezone.utc).replace(tzinfo=None)
+    result, seen = [], set()
+    rows = db.query(BloggerWatch, Blogger).join(Blogger, Blogger.id == BloggerWatch.blogger_id).filter(
+        BloggerWatch.enabled.is_(True), BloggerWatch.last_success_at >= moment - timedelta(days=1)).all()
+    for watch, blogger in rows:
+        for post in (watch.summary or {}).get('latest_posts', []):
+            try:
+                published = datetime.fromisoformat(post['published_at'].replace('Z', '+00:00')).astimezone(timezone.utc).replace(tzinfo=None)
+                url = normalize_video_url(post['source_url'])
+            except (KeyError, ValueError, TypeError):
+                continue
+            if (not moment - timedelta(days=3) <= published <= moment
+                    or not re.fullmatch(r'https://www\.douyin\.com/video/\d{10,24}', url)
+                    or url in seen or not isinstance(post.get('title'), str) or not post['title'].strip()):
+                continue
+            seen.add(url)
+            result.append({'blogger': blogger.name, 'title': post['title'][:1024], 'url': url,
+                           'published_at': published.isoformat() + 'Z', 'reference_only': True})
+    return sorted(result, key=lambda row: row['published_at'], reverse=True)[:limit]
+
+
+def due_watch_ids(db, now):
+    # A memory pause is temporary, not an owner disable. Retry when due and
+    # resources recover; never leave an enabled watch permanently excluded.
+    try:
+        ensure_memory_available()
+    except MemoryPressure:
+        return []
+    return [w.blogger_id for w in db.query(BloggerWatch).filter(
+        BloggerWatch.enabled.is_(True),
+        (BloggerWatch.next_check_at.is_(None)) | (BloggerWatch.next_check_at <= now)).all()]
+
+
 def serve():
     import fcntl
     from database import init_db
@@ -271,9 +312,7 @@ def serve():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         while True:
             with SessionLocal() as db:
-                due = [w.blogger_id for w in db.query(BloggerWatch).filter(
-                    BloggerWatch.enabled.is_(True), BloggerWatch.status != 'paused_memory',
-                    (BloggerWatch.next_check_at.is_(None)) | (BloggerWatch.next_check_at <= datetime.utcnow())).all()]
+                due = due_watch_ids(db, datetime.utcnow())
             for identifier in due:
                 check_watch(identifier)
             time.sleep(30)

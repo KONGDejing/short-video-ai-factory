@@ -83,6 +83,34 @@ def test_watch_toggle_and_refresh_do_not_duplicate_active_checks(dbs):
         assert not update_watch(identifier, WatchUpdate(enabled=False), db)['enabled']
 
 
+def test_memory_pause_recovers_without_enabling_owner_disabled_watch(dbs, monkeypatch):
+    sessions, identifier = dbs
+    now = datetime(2026, 12, 8)
+    with sessions() as db:
+        db.add(BloggerWatch(blogger_id=identifier, enabled=True, status='paused_memory', next_check_at=now))
+        db.commit()
+        monkeypatch.setattr(watch, 'ensure_memory_available', Mock(side_effect=watch.MemoryPressure({'reason': '内存过高'})))
+        assert watch.due_watch_ids(db, now) == []
+        monkeypatch.setattr(watch, 'ensure_memory_available', lambda: None)
+        assert watch.due_watch_ids(db, now) == [identifier]
+        db.get(BloggerWatch, identifier).enabled = False; db.commit()
+        assert watch.due_watch_ids(db, now) == []
+
+
+def test_only_recent_verified_reference_headlines_are_discovery_hints(dbs):
+    from datetime import timezone
+    sessions, identifier = dbs
+    now = datetime(2026, 12, 8, tzinfo=timezone.utc)
+    recent = {'title': '盘点一周AI大事', 'source_url': 'https://www.douyin.com/video/1234567890123456789', 'published_at': '2026-12-06T12:00:00Z'}
+    with sessions() as db:
+        w = BloggerWatch(blogger_id=identifier, enabled=True, last_success_at=now.replace(tzinfo=None), summary={'latest_posts': [recent, recent, {**recent, 'published_at': '2026-11-01T00:00:00Z'}, {**recent, 'source_url': 'http://127.0.0.1/private'}]})
+        db.add(w); db.commit()
+        leads = watch.recent_news_leads(db, now)
+        assert len(leads) == 1 and leads[0]['reference_only'] is True
+        w.last_success_at = now.replace(tzinfo=None) - timedelta(days=2); db.commit()
+        assert watch.recent_news_leads(db, now) == []
+
+
 def test_verification_block_retains_prior_dna_and_never_reports_new_analysis(dbs, monkeypatch):
     sessions, identifier = dbs
     with sessions() as db:
