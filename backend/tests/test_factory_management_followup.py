@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from sqlalchemy import create_engine, null
 from sqlalchemy.orm import sessionmaker
 from database import Base
-from models.factory import FactoryItem, FactoryPublication, FactoryRun, FactoryWorkOrder
+from models.factory import FactoryItem, FactoryPublication, FactoryRelease, FactoryRun, FactoryWorkOrder
 from services.factory_management_followup import day_delivery, reconcile_daily_followup, planning_failure_alerts
 
 
@@ -52,6 +52,56 @@ def test_failed_single_slot_without_item_is_escalated_and_yesterday_is_not_false
         assert db.query(FactoryPublication).count() == 0
         reconcile_daily_followup(db, now)
         assert db.query(FactoryWorkOrder).count() == 1
+
+
+def test_recovery_closes_only_after_every_required_current_receipt_and_preserves_cancellation():
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    now = datetime(2026, 12, 8, 9, tzinfo=timezone.utc)
+    with sessionmaker(bind=engine)() as db:
+        run = FactoryRun(active_slot=null(), status='completed',
+                         settings_snapshot={'production_day': '2026-12-08'})
+        db.add(run); db.flush()
+        item = FactoryItem(run_id=run.id, position=0, status='completed',
+                           review={'approved': True}, media={'submission_revision': 2})
+        db.add(item); db.flush()
+        slot = FactoryRelease(run_id=run.id, item_id=item.id, due_at=now.replace(tzinfo=None),
+                              platforms=['douyin', 'kuaishou'], status='blocked')
+        db.add(slot); db.flush()
+        evidence = {'item_id': item.id, 'release_id': slot.id, 'blocker': '等待扫码'}
+        orders = [FactoryWorkOrder(key='owner-recovery:' + name, kind='daily_recovery', owner='producer',
+            title=name, acceptance='所有分配平台取得提交回执', due_at=slot.due_at,
+            status=status, evidence={**evidence, **extra}) for name, status, extra in [
+                ('waiting', 'blocked', {}), ('cancelled', 'cancelled', {}),
+                ('archived', 'blocked', {'owner_archived_at': now.isoformat()})]]
+        db.add_all(orders)
+        jobs = []
+        for platform, url in [('douyin', 'https://creator.douyin.com/creator-micro/content/manage'),
+                              ('kuaishou', 'https://cp.kuaishou.com/article/manage/video')]:
+            job = FactoryPublication(item_id=item.id, platform=platform, action='publish', status='submitted',
+                result={'submission_revision': 2, 'evidence': {'type': 'success_page', 'url': url, 'text': '发布成功'}})
+            db.add(job); jobs.append(job)
+        db.commit()
+        for invalid in [{'submission_uncertain': True}, {'submission_revision': 1},
+                        {'item_id': 'another-item'}, {'evidence': {'type': 'success_page',
+                         'url': 'https://example.com/manage', 'text': '发布成功'}}]:
+            original = dict(jobs[1].result)
+            jobs[1].result = {**original, **invalid}; db.commit()
+            reconcile_daily_followup(db, now)
+            assert orders[0].status == 'blocked'
+            jobs[1].result = original; db.commit()
+        jobs[1].status = 'running'; db.commit()
+        reconcile_daily_followup(db, now)
+        assert orders[0].status == 'blocked'
+        jobs[1].status = 'submitted'; db.commit()
+        reconcile_daily_followup(db, now)
+        assert orders[0].status == 'completed'
+        assert orders[0].evidence['receipt_ids'] == {j.platform: j.id for j in jobs}
+        assert orders[0].evidence['blocker'] is None
+        assert orders[1].status == 'cancelled' and orders[2].status == 'blocked'
+        assert db.query(FactoryPublication).count() == 2
+        reconcile_daily_followup(db, now)
+        assert db.query(FactoryWorkOrder).count() == 3
 
 
 def test_patrol_preserves_owner_disposition_and_still_reports_today_failure():

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_
-from models.factory import FactoryItem, FactoryPublication, FactoryRun, FactoryWorkOrder
+from models.factory import FactoryItem, FactoryPublication, FactoryRelease, FactoryRun, FactoryWorkOrder
 
 
 def day_delivery(db, day):
@@ -42,6 +42,7 @@ def day_delivery(db, day):
 
 def reconcile_daily_followup(db, now):
     """Today and yesterday remain auditable; missing work is never marked done."""
+    reconcile_recovery_receipts(db, now)
     local = now.astimezone(ZoneInfo('Asia/Shanghai'))
     days = [str(local.date() - timedelta(days=n)) for n in (0, 1)]
     reports = {day: day_delivery(db, day) for day in days}
@@ -77,6 +78,32 @@ def reconcile_daily_followup(db, now):
             order.evidence = evidence
     db.commit()
     return reports
+
+
+def reconcile_recovery_receipts(db, now):
+    """Close recovered work after login resumes its existing publication slot."""
+    from services.factory_media_cleanup import _receipt
+
+    for order in db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind == 'daily_recovery'):
+        evidence = order.evidence or {}
+        if (order.status in {'completed', 'cancelled', 'canceled', 'expired'}
+                or evidence.get('owner_archived_at')):
+            continue
+        item = db.get(FactoryItem, evidence['item_id']) if evidence.get('item_id') else None
+        slot = db.get(FactoryRelease, evidence['release_id']) if evidence.get('release_id') else None
+        if (not item or not slot or slot.item_id != item.id or slot.run_id != item.run_id
+                or item.status != 'completed' or not (item.review or {}).get('approved')
+                or not slot.platforms):
+            continue
+        receipts = {job.platform: job.id for job in db.query(FactoryPublication).filter_by(item_id=item.id)
+                    if _receipt(job, item)}
+        if not set(slot.platforms).issubset(receipts):
+            continue
+        order.status = 'completed'
+        order.evidence = {**evidence, 'stage': 'submitted', 'blocker': None,
+                          'receipt_ids': {p: receipts[p] for p in slot.platforms},
+                          'director_checked_at': now.isoformat(),
+                          'resolution': '所需平台均取得当前版本官方提交回执；不代表公开审核通过。'}
 
 
 def planning_failure_alerts(db, runs):
