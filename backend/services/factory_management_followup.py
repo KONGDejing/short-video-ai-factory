@@ -50,6 +50,11 @@ def reconcile_daily_followup(db, now):
         failed = report['regular_failed_runs']
         supplementary = f"用户另行指定的作品已完成{report['owner_requested_works']}条，平台回执{sum(report['receipt_counts'].values())}次；不虚报常规配额已完成。"
         for order in db.query(FactoryWorkOrder).filter(FactoryWorkOrder.key.like(f'daily:{day}:%')):
+            # An explicit owner cancellation/archive is a disposition, not a
+            # missing delivery to reopen on the next director patrol.
+            if ((order.evidence or {}).get('owner_archived_at')
+                    or order.status in {'cancelled', 'canceled', 'expired'}):
+                continue
             evidence = {**(order.evidence or {}), 'actual_delivery': report,
                         'supplementary': supplementary, 'manager': 'director', 'director_checked_at': stamp}
             done, required = evidence.get('done', 0), evidence.get('required', 0)

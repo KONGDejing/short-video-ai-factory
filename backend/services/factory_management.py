@@ -265,7 +265,8 @@ def work_orders(db, now=None):
     # Keep all of yesterday visible, including its 05:00 tasks after noon.
     local = now.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('Asia/Shanghai'))
     cutoff = (local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
-    rows = db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind != 'discipline', or_(
+    rows = db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind != 'discipline',
+        FactoryWorkOrder.evidence['owner_archived_at'].as_string().is_(None), or_(
         FactoryWorkOrder.due_at >= cutoff,
         (FactoryWorkOrder.kind == 'code_repair') & (FactoryWorkOrder.status != 'completed'))).order_by(FactoryWorkOrder.due_at).limit(100).all()
     return [{"key": r.key, "kind": r.kind, "owner": r.owner, "title": r.title, "acceptance": r.acceptance,

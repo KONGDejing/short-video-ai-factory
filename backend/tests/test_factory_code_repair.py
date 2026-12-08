@@ -3,6 +3,7 @@ from unittest.mock import Mock
 import json
 import shutil
 import socket
+import sqlite3
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -93,7 +94,66 @@ def test_exception_ticket_does_not_expose_private_exception_parameters(tmp_path,
     with sessions() as db:
         order = db.query(FactoryWorkOrder).one()
         assert 'TypeError' in order.title and 'reference_watch.py' in order.evidence['description']
+        assert 'TypeError' in order.evidence['description']
+        assert order.evidence['exception_diagnostics'] == {'exception_type': 'TypeError'}
         assert 'private-diagnostic-value' not in json.dumps(order.evidence)
+
+
+def test_database_error_keeps_safe_lock_diagnosis_without_sql_or_parameter_values(tmp_path, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    engine = create_engine('sqlite://'); Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine); monkeypatch.setattr(repair, 'SessionLocal', sessions)
+    target = tmp_path / 'lock-test.db'
+    with sqlite3.connect(target, timeout=0) as first, sqlite3.connect(target, timeout=0) as second:
+        first.execute('create table sample(value text)'); first.commit()
+        first.execute('begin exclusive')
+        try:
+            second.execute('insert into sample values (?)', ('private-diagnostic-value',))
+        except sqlite3.OperationalError as locked:
+            wrapped = OperationalError('private-sql', {'private-key': 'private-diagnostic-value'}, locked)
+            path = str(repair.ROOT / 'backend/services/factory_management.py')
+            try:
+                exec(compile('raise wrapped', path, 'exec'), {'wrapped': wrapped})
+            except OperationalError as exc:
+                repair.report_exception(exc, '管理巡检')
+        finally:
+            first.rollback()
+    with sessions() as db:
+        order = db.query(FactoryWorkOrder).one()
+        data = order.evidence['exception_diagnostics']
+        assert data['exception_type'] == data['original_exception_type'] == 'OperationalError'
+        assert data['sqlite_errorcode'] == sqlite3.SQLITE_BUSY
+        assert data['sqlite_category'] == 'SQLITE_BUSY'
+        assert '锁竞争' in data['diagnosis']
+        assert not any(private in json.dumps(order.evidence) for private in
+                       ('private-sql', 'private-key', 'private-diagnostic-value', str(target)))
+
+
+def test_empty_repair_preserves_specific_reason_and_never_applies_code(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    engine = create_engine('sqlite://'); Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine); monkeypatch.setattr(repair, 'SessionLocal', sessions)
+    monkeypatch.setattr(repair, 'PRIVATE', tmp_path / 'repairs')
+    monkeypatch.setattr(repair, 'ensure_memory_available', lambda: None)
+    runner = Mock(side_effect=lambda args, *a, **kw: SimpleNamespace(
+        stdout='a' * 40 if args[:2] == ['git', 'rev-parse'] else '', returncode=0))
+    monkeypatch.setattr(repair, 'command', runner)
+    model = Mock(return_value=({'reason': '需要核对持锁事务，不能凭调用位置猜测修改', 'edits': [],
+                               'regression_test': ''}, {'input_tokens': 1, 'output_tokens': 1}))
+    monkeypatch.setattr(repair, '_model', model)
+    apply = Mock(); monkeypatch.setattr(repair, 'apply_edits', apply)
+    with sessions() as db:
+        order = repair.enqueue(db, key='lock-with-evidence', title='锁竞争', description='真实数据库异常',
+                               paths=['backend/services/reference_watch.py'])
+        order.evidence = {**order.evidence, 'exception_diagnostics': {'sqlite_category': 'SQLITE_BUSY'}}
+        db.commit(); key = order.key
+    with pytest.raises(ValueError, match='未形成可验证修复：需要核对持锁事务'):
+        repair.repair(key)
+    payload = model.call_args.args[1]
+    assert payload['exception_diagnostics']['sqlite_category'] == 'SQLITE_BUSY'
+    assert 'backend/models/factory.py:FactoryWorkOrder' in payload['read_only_dependencies']
+    apply.assert_not_called()
+    assert not any(call.args[0][:2] == ['git', 'worktree'] for call in runner.call_args_list)
 
 
 def test_test_failure_is_corrected_once_then_stops_without_fake_completion(tmp_path, monkeypatch):

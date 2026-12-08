@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import shutil
 import site
+import sqlite3
 import subprocess
 import time
 import traceback
@@ -57,7 +58,8 @@ def receipt_context():
     for path, name in [('backend/services/factory_media_cleanup.py', '_receipt'),
                        ('backend/services/factory_publishing.py', '_valid_evidence'),
                        ('backend/services/creator_connector.py', '_valid_evidence'),
-                       ('backend/models/factory.py', 'FactoryPublication')]:
+                       ('backend/models/factory.py', 'FactoryPublication'),
+                       ('backend/models/factory.py', 'FactoryWorkOrder')]:
         text = (ROOT / path).read_text()
         node = next(n for n in ast.parse(text).body if getattr(n, 'name', None) == name)
         result[path + ':' + name] = ast.get_source_segment(text, node)
@@ -120,8 +122,33 @@ def enqueue(db, *, key, title, description, paths):
     return order
 
 
+def exception_diagnostics(exc):
+    """Keep known machine-readable error facts, never messages or SQL params."""
+    result = {'exception_type': type(exc).__name__}
+    original = getattr(exc, 'orig', None)
+    if isinstance(original, BaseException):
+        result['original_exception_type'] = type(original).__name__
+    database_error = original if isinstance(original, sqlite3.Error) else exc
+    if isinstance(database_error, sqlite3.Error):
+        code = getattr(database_error, 'sqlite_errorcode', None)
+        if type(code) is int:
+            result['sqlite_errorcode'] = code
+            # Do not forward sqlite_errorname from an arbitrary exception:
+            # derive the diagnosis exclusively from documented numeric codes.
+            category = {sqlite3.SQLITE_BUSY: 'SQLITE_BUSY',
+                        sqlite3.SQLITE_LOCKED: 'SQLITE_LOCKED',
+                        sqlite3.SQLITE_READONLY: 'SQLITE_READONLY',
+                        sqlite3.SQLITE_FULL: 'SQLITE_FULL',
+                        sqlite3.SQLITE_CONSTRAINT: 'SQLITE_CONSTRAINT'}.get(code & 255)
+            if category:
+                result['sqlite_category'] = category
+            if (code & 255) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                result['diagnosis'] = 'SQLite锁竞争；核对事务持锁与有界重试，不将其误判为模型或素材失败。'
+    return result
+
+
 def report_exception(exc, component):
-    """Only stack locations and exception class leave runtime; no secret values."""
+    """Send stack locations and safe error codes, never private error bodies."""
     frames, paths = [], []
     for frame in traceback.extract_tb(exc.__traceback__):
         try:
@@ -133,9 +160,12 @@ def report_exception(exc, component):
     if not paths:
         return
     kind = type(exc).__name__
+    diagnostics = exception_diagnostics(exc)
     with SessionLocal() as db:
-        enqueue(db, key=component + kind + '|'.join(frames), title=component + '程序异常：' + kind,
-                description='实际后台异常；未发送异常参数或私人数据。调用位置：' + ' → '.join(frames), paths=paths)
+        order = enqueue(db, key=component + kind + '|'.join(frames), title=component + '程序异常：' + kind,
+                description='实际后台异常：' + kind + '；未发送异常正文、SQL参数或私人数据。调用位置：' + ' → '.join(frames), paths=paths)
+        order.evidence = {**order.evidence, 'exception_diagnostics': diagnostics}
+        db.commit()
 
 
 def validate_edits(edits, allowed):
@@ -212,12 +242,15 @@ def repair(key):
         raise ValueError('修复上下文过大，需拆分为更明确的故障')
     _update(key, 'in_progress', attempts=attempt, base_commit=base, last_attempt_path=str(directory),
             next_action='已调用现有订阅模型生成最小修复和回归测试。')
-    proposal, usage = _model(SYSTEM, {'issue': data['description'], 'allowed_paths': paths, 'files': code,
+    proposal, usage = _model(SYSTEM, {'issue': data['description'],
+        'exception_diagnostics': data.get('exception_diagnostics', {}), 'allowed_paths': paths, 'files': code,
         'read_only_dependencies': receipt_context(),
         'previous_test_feedback': data.get('test_feedback'),
         'constraint': '复用已有官方回执验收函数，包含API回执和版本绑定；不要重复发明只识别成功页的校验。注意FactoryPublication的唯一约束，不要构造数据库禁止的重复行。'})
     (directory / 'proposal.json').write_text(json.dumps(proposal, ensure_ascii=False, indent=2))
     _update(key, 'testing', model_usage=usage, diagnosis=str(proposal.get('reason', ''))[:1500])
+    if proposal.get('edits') == []:
+        raise ValueError('未形成可验证修复：' + str(proposal.get('reason') or '缺少能够复现故障的证据')[:500])
     validate_edits(proposal.get('edits'), paths)
     regression = proposal.get('regression_test')
     if not isinstance(regression, str) or not regression.strip() or len(regression) > 20000:

@@ -52,3 +52,33 @@ def test_failed_single_slot_without_item_is_escalated_and_yesterday_is_not_false
         assert db.query(FactoryPublication).count() == 0
         reconcile_daily_followup(db, now)
         assert db.query(FactoryWorkOrder).count() == 1
+
+
+def test_patrol_preserves_owner_disposition_and_still_reports_today_failure():
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    now = datetime(2026, 12, 8, 8, tzinfo=timezone.utc)
+    with sessionmaker(bind=engine)() as db:
+        for day in (7, 8):
+            db.add(FactoryRun(active_slot=null(), target_count=1, status='failed',
+                created_at=datetime(2026, 12, day, 1), error='缺少未使用的1080P原片',
+                settings_snapshot={'production_kind': 'daily', 'production_day': f'2026-12-{day:02}'}))
+        archived = FactoryWorkOrder(key='daily:2026-12-07:producer', kind='daily', owner='producer',
+            title='昨日取消的制作', acceptance='实际成片', due_at=datetime(2026, 12, 6, 21, 45),
+            status='cancelled', evidence={'done': 0, 'required': 4,
+                'owner_archived_at': '2026-12-08T08:00:00+00:00', 'owner_archive_reason': '专注今天'})
+        cancelled = FactoryWorkOrder(key='daily:2026-12-07:analyst', kind='daily', owner='analyst',
+            title='昨日取消的统计', acceptance='真实数据', due_at=datetime(2026, 12, 7, 14, 25),
+            status='cancelled', evidence={'done': 0, 'required': 2})
+        today = FactoryWorkOrder(key='daily:2026-12-08:producer', kind='daily', owner='producer',
+            title='今日制作', acceptance='实际成片', due_at=datetime(2026, 12, 7, 21, 45),
+            status='pending', evidence={'done': 0, 'required': 4})
+        db.add_all([archived, cancelled, today]); db.commit()
+        before = dict(archived.evidence)
+        for _ in range(2):
+            reconcile_daily_followup(db, now)
+        assert archived.status == cancelled.status == 'cancelled'
+        assert archived.evidence == before
+        assert cancelled.evidence == {'done': 0, 'required': 2}
+        assert today.status == 'blocked' and today.evidence['blocked_run_ids']
+        assert db.query(FactoryPublication).count() == 0
