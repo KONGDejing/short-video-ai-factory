@@ -178,3 +178,8 @@ STORYBOARD_RULE = '''
 for _storyboard_role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'):
     INSTRUCTIONS[_storyboard_role] += STORYBOARD_RULE
 EDIT_REVIEW_INSTRUCTION += STORYBOARD_RULE
+
+NARRATION_CAPTION_RULE = '\n口播字幕规则：按说话节奏和完整短语分行，显示时去掉句末句号，不把字幕排成作文。逗号按照真实停顿保留，顿号、小数点、版本号中的点、书名号和引号等必要符号保留，禁止一刀切删除标点。口播原稿保留正常标点用于配音停顿；仅在字幕显示层清理句末句号，不改原声、不改时间轴、不截断否定词和完整意思。引文、论文原文和原片已烧录字幕不得伪称已被重新排版。'
+for _caption_role in ('director', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'):
+    INSTRUCTIONS[_caption_role] += NARRATION_CAPTION_RULE
+EDIT_REVIEW_INSTRUCTION += NARRATION_CAPTION_RULE

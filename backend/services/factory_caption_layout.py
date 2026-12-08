@@ -3,6 +3,19 @@
 Coordinates are our rendering policy, not a claim of a platform-certified mask.
 Expanded descriptions and comments can cover additional pixels in any player.
 """
+import re
+
+
+def narration_display_text(text):
+    """Drop sentence-final periods only; keep pauses, lists and numeric dots.
+
+    This is a display transform, never a rewrite of TTS input or cue timing.
+    Closing quotes/book brackets stay in place; ellipses are not full stops.
+    """
+    return re.sub(r'''(?:[。．]|(?<!\.)\.(?!\.))(?=[”’"'）)\]】》」』]*\s*$)''',
+                  '', str(text or '').strip(), flags=re.MULTILINE)
+
+
 CAPTION_SAFE_AREA_VERSION = 1
 CYBERPUNK_STYLES = {'cyberpunk_news', 'cyberpunk_news_focus', 'cyberpunk_paper'}
 SAFE_STYLES = {'science_editorial_safe_v3', 'science_editorial_focus_safe_v3', 'cyberpunk_news', 'cyberpunk_news_focus'}

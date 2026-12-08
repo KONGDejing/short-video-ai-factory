@@ -8,6 +8,26 @@ from services.factory_caption_layout import caption_safety, require_caption_safe
 from services.factory_montage import _montage_subtitles, _compact, read_subtitle_cues
 
 
+@pytest.mark.parametrize('style', ['cyberpunk_news', 'tech_montage'])
+def test_montage_restores_pause_marks_but_does_not_render_final_periods(tmp_path, style):
+    # Montage reconstructs punctuation from the approved script, even when the
+    # incoming alignment cues contain none. Apply the display rule afterwards.
+    text = '版本3.5更新，支持语音、图像。读《大国重器》。'
+    cues = [{'start': 0, 'end': 6, 'text': _compact(text)}]
+    plan = [{'scene_index': 0, 'timeline_start': 0, 'timeline_end': 6,
+             'narration_anchor': text, 'kind': 'official_video', 'asset_id': 'real',
+             'display_label': '官方演示', 'heading': '更新'}]
+    content = {'script': text, 'scenes': [{'narration_exact': text}],
+               'presentation_style': style}
+    target = tmp_path / 'captions.ass'
+    _montage_subtitles(cues, plan, {'real': {'id': 'real', 'credit': '来源'}}, content, target)
+    displayed = read_subtitle_cues(target)
+    visible = ''.join(c['text'].replace(' ', '') for c in displayed)
+    assert visible == '版本3.5更新，支持语音、图像读《大国重器》'
+    assert content['script'] == text
+    assert displayed[0]['start'] == 0 and displayed[-1]['end'] == 6
+
+
 def test_decoded_ass_text_clears_bottom_description_and_right_controls(tmp_path):
     text = '机器人能拿稳工具，还需要看它是否真的完成了任务。'
     cues = [{'start': 0, 'end': 2, 'text': _compact(text)}]

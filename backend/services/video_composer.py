@@ -7,8 +7,7 @@ import os
 import re
 import subprocess
 from config import settings
-
-TRAILING_SUBTITLE_PUNCTUATION = "，,。！？!?；;：:、."
+from services.factory_caption_layout import narration_display_text
 
 
 def compose_video(
@@ -128,7 +127,7 @@ def _generate_subtitles(
     output_path: str,
     subtitle_segments: list[dict] | None = None,
 ):
-    """Generate ASS subtitles: one natural spoken pause per cue, no trailing display punctuation."""
+    """Generate ASS subtitles without final periods, retaining pause/list marks."""
     segments = subtitle_segments or _estimate_sentence_segments(text, total_duration)
     if not segments:
         return
@@ -181,19 +180,19 @@ def _estimate_sentence_segments(text: str, total_duration: float) -> list[dict]:
 
 
 def _strip_trailing_punctuation(text: str) -> str:
-    return (text or "").strip().rstrip(TRAILING_SUBTITLE_PUNCTUATION).strip()
+    return narration_display_text(text)
 
 
 def _wrap_subtitle_text(text: str, max_chars_per_line: int = 16) -> str:
-    text = re.sub(r"\s+", "", text.strip())
+    text = re.sub(r"\s+", "", narration_display_text(text))
     if len(text) <= max_chars_per_line:
         return text
 
     split_at = min(max_chars_per_line, len(text))
-    first = text[:split_at].rstrip(TRAILING_SUBTITLE_PUNCTUATION)
-    second = text[split_at:].lstrip("，,；;：:").rstrip(TRAILING_SUBTITLE_PUNCTUATION)
+    first = text[:split_at]
+    second = text[split_at:]
     if len(second) > max_chars_per_line:
-        second = second[:max_chars_per_line].rstrip(TRAILING_SUBTITLE_PUNCTUATION)
+        second = second[:max_chars_per_line]
     return f"{first}\\N{second}"
 
 

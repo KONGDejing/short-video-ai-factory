@@ -542,6 +542,7 @@ def _ass_escape(text: str) -> str:
 
 
 def _subtitles(cues: list[dict], duration: float, path: Path):
+    from services.factory_caption_layout import narration_display_text
     lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {WIDTH}", f"PlayResY: {HEIGHT}",
              "WrapStyle: 2", "ScaledBorderAndShadow: yes", "", "[V4+ Styles]",
              "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
@@ -549,7 +550,7 @@ def _subtitles(cues: list[dict], duration: float, path: Path):
              "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     for cue in cues:
         start, end = max(0, float(cue["start"])), min(duration, float(cue["end"]))
-        clean = str(cue["text"]).strip().rstrip("，,。！？!?；;：:")
+        clean = narration_display_text(cue["text"])
         if not clean or end <= start:
             continue
         wrapped = _wrap(clean, _font(51, True), 826)

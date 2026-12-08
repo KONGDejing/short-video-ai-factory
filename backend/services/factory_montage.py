@@ -17,7 +17,7 @@ import tempfile
 import time
 from typing import Any
 from services.factory_resources import ensure_memory_available, MemoryPressure
-from services.factory_caption_layout import CYBERPUNK_STYLES, SAFE_STYLES, caption_safety, safe_caption_lines
+from services.factory_caption_layout import CYBERPUNK_STYLES, SAFE_STYLES, caption_safety, safe_caption_lines, narration_display_text
 
 from services.factory_media import (
     FPS, HEIGHT, WIDTH, _ass_escape, _ass_time, _duration, _font, _probe, _run,
@@ -740,7 +740,7 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
         lines.append(f"Dialogue: {layer},{_ass_time(start)},{_ass_time(end)},{style},,0,0,0,,{text}")
 
     for cue in display_cues:
-        clean = cue["text"].strip()
+        clean = narration_display_text(cue["text"])
         if safe:
             size, wrapped = safe_caption_lines(clean)
             prefix = r'{\fs' + str(size) + '}'
