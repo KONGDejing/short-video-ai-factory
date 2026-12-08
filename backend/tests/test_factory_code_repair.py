@@ -56,3 +56,45 @@ def test_exception_ticket_does_not_expose_private_exception_parameters(tmp_path,
         order = db.query(FactoryWorkOrder).one()
         assert 'TypeError' in order.title and 'reference_watch.py' in order.evidence['description']
         assert 'private-diagnostic-value' not in json.dumps(order.evidence)
+
+
+def test_test_failure_is_corrected_once_then_stops_without_fake_completion(tmp_path, monkeypatch):
+    engine = create_engine('sqlite://'); Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine); monkeypatch.setattr(repair, 'SessionLocal', sessions)
+    enabled = tmp_path / 'opt-in.json'; enabled.write_text('{"enabled":true}')
+    monkeypatch.setattr(repair, 'ENABLED', enabled)
+    with sessions() as db:
+        db.add(FactoryConfig(id=1, schedule_enabled=True)); db.commit()
+        key = repair.enqueue(db, key='fails-tests', title='故障', description='实际错误', paths=['backend/services/reference_watch.py']).key
+    def fail(identifier):
+        with sessions() as db:
+            row = db.get(FactoryWorkOrder, identifier)
+            row.evidence = {**row.evidence, 'attempts': row.evidence.get('attempts', 0) + 1}; db.commit()
+        raise repair.RepairValidationFailure('回归测试失败')
+    failing = Mock(side_effect=fail); monkeypatch.setattr(repair, 'repair', failing)
+    repair.tick()
+    with sessions() as db:
+        assert db.get(FactoryWorkOrder, key).status == 'pending'
+    repair.tick(); repair.tick()
+    assert failing.call_count == 2
+    with sessions() as db:
+        row = db.get(FactoryWorkOrder, key)
+        assert row.status == 'blocked' and not row.evidence.get('pushed')
+
+
+def test_management_fix_refreshes_only_affected_services(monkeypatch):
+    from models.blogger import Blogger, BloggerWatch
+    from types import SimpleNamespace
+    engine = create_engine('sqlite://'); Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine); monkeypatch.setattr(repair, 'SessionLocal', sessions)
+    with sessions() as db:
+        key = repair.enqueue(db, key='management', title='统计修复', description='已修复', paths=['backend/services/factory_management.py']).key
+        order = db.get(FactoryWorkOrder, key); order.status = 'awaiting_deployment'
+        order.evidence = {**order.evidence, 'tests_passed': True, 'review': {'approved': True}, 'pushed': True, 'repair_commit': 'a' * 40}
+        blogger = Blogger(name='正在分析的参考账号'); db.add(blogger); db.flush()
+        db.add(BloggerWatch(blogger_id=blogger.id, enabled=True, status='analyzing')); db.commit()
+    runner = Mock(return_value=SimpleNamespace(stdout='a' * 40)); monkeypatch.setattr(repair, 'command', runner)
+    repair.deploy(key)
+    assert runner.call_args_list[1].args[0] == ['systemctl', '--user', 'restart', 'short-video-ai-factory-api.service', 'short-video-ai-factory-operations.service']
+    with sessions() as db:
+        assert db.get(FactoryWorkOrder, key).status == 'completed'
