@@ -12,6 +12,7 @@ from services.factory_release_plan import AI_DISCLOSURE
 from services.factory_platform_policy import require_automation
 from services.factory_branding import require_owner_attribution
 from services.factory_footage_history import require_fresh_publication
+from services.factory_originality import require_independent_news_edit
 
 LOCK_DIRECTORY = Path(__file__).resolve().parents[2] / '.runtime'
 
@@ -206,6 +207,7 @@ def _begin_publication(db, item_id, action, platform):
     # its audited call counter is committed in a separate DB session.
     from services.factory_continuity import require_chapter_continuity
     require_chapter_continuity(item.media or {})
+    require_independent_news_edit(item.media or {})
     from services.factory_topic_history import require_fresh_topic
     require_fresh_topic(db, item, platform)
     reservation = guard_publication(db, item, platform, action, timezone_name=config.timezone)

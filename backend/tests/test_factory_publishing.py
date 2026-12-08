@@ -1,5 +1,6 @@
 """Publication state and idempotency checks with no browser or network access."""
 from pathlib import Path
+import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 import uuid
@@ -116,6 +117,38 @@ def test_media_quality_hold_prevents_any_upload_or_submission(publishing):
         for action in ("prepare", "publish"):
             with pytest.raises(ValueError, match="暂缓提交"):
                 factory_publishing.begin_publication(db, env.item_id, action)
+    env.submit.assert_not_called()
+
+
+def test_single_source_news_blocks_before_reservation_and_connector(publishing, monkeypatch, tmp_path):
+    env = publishing
+    reserve = Mock()
+    monkeypatch.setattr(factory_publishing, 'guard_publication', reserve)
+    plan = tmp_path / 'news-edl.json'
+    plan.write_text(json.dumps([{'kind': 'official_video', 'source_sha256': 'a' * 64} for _ in range(13)]))
+    with env.sessions() as db:
+        item = db.get(FactoryItem, env.item_id)
+        item.media = {**item.media, 'renderer_kind': 'official_news_commentary_excerpt', 'edl_path': str(plan)}
+        db.commit()
+        for action in ('prepare', 'publish'):
+            with pytest.raises(ValueError, match='同一条第三方原片'):
+                factory_publishing.begin_publication(db, item.id, action)
+        assert db.query(FactoryPublication).count() == 0
+    reserve.assert_not_called()
+    env.submit.assert_not_called()
+
+
+def test_originality_rule_does_not_rewrite_or_replay_existing_receipt(publishing):
+    env = publishing
+    with env.sessions() as db:
+        item = db.get(FactoryItem, env.item_id)
+        item.media = {**item.media, 'renderer_kind': 'official_news_audio_excerpt'}
+        old = FactoryPublication(item_id=item.id, platform='xiaohongshu', action='publish', status='submitted',
+                                 result={'message': 'historical receipt retained'})
+        db.add(old);db.commit()
+        same = factory_publishing.begin_publication(db, item.id, 'publish')
+        assert same.id == old.id and same.status == 'submitted'
+        assert same.result == {'message': 'historical receipt retained'}
     env.submit.assert_not_called()
 
 

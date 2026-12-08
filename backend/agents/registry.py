@@ -195,3 +195,10 @@ DEFENSE_TECH_FOCUS = '\n2026-12-08选题更新：同等时效和证据条件下�
 for _role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'reviewer'):
     INSTRUCTIONS[_role] += DEFENSE_TECH_FOCUS
 INSTRUCTIONS['reviewer'] += '\n流畅度复核要区分解码停帧、长时间低运动镜头与在线播放缓冲；30fps和没有黑帧不等于观感流畅。检查实际主体动作与镜头衔接，不通过循环、慢放或补帧掩盖静态素材。平台播放问题先核对实际播放版本，无法重现手机缓冲时明确留待确认，不直接归因于用户设备。'
+
+ORIGINAL_REPORTING_RULE = '''
+2026-12-08原创审核更新，覆盖此前直接串接官方短片的做法：先确定本号独立的问题、信息增量与分析，再选择必要且使用依据清楚的引用片段；核实素材许可或其他适用使用依据，保留来源标识。注明来源、换配音、加字幕封面、拼接多条素材都不能单独证明作品原创，也不保证平台接受。全片画面只来自同一条第三方原片的新闻剪辑交回重做，不自动投稿。多来源作品仍须有独立叙事、具体比较或有证据的机制解释；原片中没有的动作不编造，原创图解需标明示意，保持真实画面为主且不重复旧帧。不能用裁切、镜像、变速、遮挡水印或拆文件规避相似性识别。平台判定高度相似的作品保留原提交回执和处置反馈，不轻改重传；提交成功不能写成已通过内容审核。对用户提供的播放或涨粉反馈注明用户反馈、时间和缺失口径，未取得逐条数据前不归因。
+'''
+for _role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'producer2', 'producer3', 'reviewer', 'publisher'):
+    INSTRUCTIONS[_role] += ORIGINAL_REPORTING_RULE
+EDIT_REVIEW_INSTRUCTION += ORIGINAL_REPORTING_RULE
