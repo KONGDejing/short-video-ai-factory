@@ -17,7 +17,8 @@ from services.factory_resources import MemoryPressure, ensure_memory_available
 from services.factory_editorial import (
     EVENT_HEADLINE_INSTRUCTION, STRATEGY, validate_editorial_scenes, validate_event_headline, validate_follow_prompt,
 )
-from services.factory_team import assign_editors, editor_id, editor_quotas, validate_editor_plan, candidate_editor
+from services.factory_team import assign_editors, editor_id, editor_quotas, validate_editor_plan, candidate_editor, allocate_candidate_editors
+from services.factory_editorial_policy import uses_paper_layout
 from services.factory_editorial_policy import (
     POLICY, SPACE_TOPIC_PATTERN, editor_profile, editorial_policy, is_space_story, people_context,
 )
@@ -43,8 +44,8 @@ def config_dict(config):
     return {**{key: getattr(config, key) for key in (*keys, "publish_jitter_seconds")},
             "editor_quotas": editor_quotas(min(config.daily_target, DAILY_OUTPUT)),
             "distribution_policy": POLICY, "platform_daily_limit": 4,
-            "douyin_per_editor": None, "manual_platforms": ["xiaohongshu", "kuaishou"], "editorial_policy_version": 5,
-            "production_kind": "daily", "weekly_paper_target": 2, "weekly_paper_weekdays": [2, 5],
+            "douyin_per_editor": None, "manual_platforms": ["xiaohongshu", "kuaishou"], "editorial_policy_version": 6,
+            "production_kind": "daily", "weekly_paper_target": 0, "weekly_paper_weekdays": [],
             'caption_safety_required': True,
             'news_first': True,
             'cyberpunk_style': True,
@@ -225,18 +226,20 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
     config = config_dict(get_config(db))
     target = target_count or config["daily_target"]
     if config['visual_style'] != 'tech_montage':
-        raise ValueError('新的三方向制作不使用统一文字卡片；请选择科技成果/论文/新闻对应的真实素材模式')
+        raise ValueError('科技传播制作不使用统一文字卡片；请选择对应的真实动态素材模式')
     if not 1 <= target <= DAILY_OUTPUT:
         raise ValueError("每轮产量应为 1–7 条")
-    if production_kind not in {'daily', 'weekly_papers'}:
+    if production_kind == 'weekly_papers':
+        raise ValueError('论文专岗与每周论文排产已停用')
+    if production_kind != 'daily':
         raise ValueError('未知排产类型')
     config["editor_quotas"] = editor_quotas(target, production_kind)
-    limits = {'producer': 0, 'producer2': 2, 'producer3': 0} if production_kind == 'weekly_papers' else {'producer':4,'producer2':0,'producer3':3}
+    limits = {'producer': 3, 'producer2': 2, 'producer3': 2}
     if editor_quota_override is not None:
         if (set(editor_quota_override) != set(config["editor_quotas"])
                 or any(type(v) is not int or not 0 <= v <= limits[k] for k,v in editor_quota_override.items())
                 or sum(editor_quota_override.values()) != target):
-            raise ValueError("配额必须符合小影4条、小影3三条，或独立每周论文最多2条")
+            raise ValueError("配额必须符合小影3条、小影2两条、小影3两条，合计7条")
         config["editor_quotas"] = dict(editor_quota_override)
     config["publish_enabled"] = False
     config["max_llm_calls"] = max(config["max_llm_calls"], target * 12 + 12)
@@ -441,13 +444,16 @@ def _eligible_candidates(candidates, sources, visual_style, *, with_diagnostics=
                                 "message": "这组事件原文已用于完成作品。请换题，或引用能证实新进展的带日期原文。"})
             referenced = set(refs) | set(visuals)
             verified = set().union(*(fingerprints[i] for i in referenced))
-            paper = candidate_editor(candidate, sources) == 'producer2'
+            paper = candidate.get('editor_track') == 'paper_explainer' or is_paper_story(
+                candidate, [source for source in sources if source.get('id') in refs])
+            if paper:
+                reasons.append({'code': 'paper_track_retired', 'message': '论文专岗已停用，请提供有真实动态画面的科技传播选题'})
             unsupported = [i for i in visuals if i not in ready and not fingerprints[i]]
             if unsupported:
                 reasons.append({"code": "visual_sources_unavailable", "ids": unsupported, "message": "所列画面来源尚无通过核验的视频"})
-            if visual_style == "tech_montage" and not (referenced & ready or len(verified) >= 3 or paper):
+            if visual_style == "tech_montage" and not (referenced & ready or len(verified) >= 3):
                 reasons.append({"code": "insufficient_verified_visuals", "verified_unique_assets": len(verified),
-                    "required": 3, "message": "本候选引用来源合计不足3条按原片SHA去重的核验视频，且不是可核验论文选题"})
+                    "required": 3, "message": "本候选引用来源合计不足3条按原片SHA去重的核验视频"})
             row["verified_unique_assets"] = len(verified)
         separate_visual_source = not reasons and any(identifier not in refs for identifier in visuals)
         if separate_visual_source and not (isinstance(candidate.get("visual_support_reason"), str) and candidate["visual_support_reason"].strip()):
@@ -728,7 +734,7 @@ def _make_plan(run_id):
         emit(run_id, "researcher", "researching", "正在依据资料筛选选题，区分新闻与常青教程")
         assignment = {"target": target + 2, "production_target": target, "production_kind": run.settings_snapshot.get("production_kind", "daily"), "sources": usable,
             "editor_quotas": quotas,
-            "editor_specialties": "小影：新产品、前沿科技成果和真实场景；小影2：每周研究突破快讯，用论文原文和结果给出证据；小影3：海外人物和公司新闻。",
+            "editor_specialties": "三位剪辑师均做真实科技传播：科技热点、机器人、航天与国防新装备、AI场景及人物公司新闻。每日小影3条、小影2两条、小影3两条；按本轮editor_quotas与可核验动态素材分工，不安排论文专刊。",
             "recent_news_source_ids": sorted(recent_ids),
             'priority_news_source_ids': sorted(priority_ids),
             'platform_topic_feedback': preferred_topics,
@@ -781,6 +787,8 @@ def _make_plan(run_id):
             )
             if breaking_source:
                 candidates = [c for c in candidates if breaking_source in c['source_ids']]
+            if quotas:
+                candidates = allocate_candidate_editors(candidates, usable, quotas)
             counts = {owner: sum(candidate_editor(c, usable) == owner for c in candidates) for owner in (quotas or {})}
             enough = len(candidates) >= target and all(counts[owner] >= count for owner, count in (quotas or {}).items())
             candidate_coverage = coverage_for(candidates)
@@ -879,7 +887,7 @@ def _make_plan(run_id):
             "news_priority_instruction": "同岗先选有原文及可核验画面的重大科技事件，其次近期普通新闻。时效与证据相近时按目标平台的同龄作品数据调整选题。既有报道只追有新增证据的进展。没有合适的新闻，再用真实场景补足。",
             "topic_coverage": plan.get("topic_coverage", {}),
             "editor_profiles": {k: editor_profile(k) for k in ("producer", "producer2", "producer3")}, "people_watchlist": people_context(),
-            "editor_quotas": quotas, "quota_instruction": "选中条目必须满足各剪辑师配额，论文归小影2、人物/公司事件归小影3、前沿科技成果与AI场景归小影。配额为0的岗位不得选入，必须返回精确target个不同的候选索引。"})
+            "editor_quotas": quotas, "quota_instruction": "三位剪辑师均做真实科技传播，选中条目按候选editor_id满足本轮editor_quotas；完整日计划小影3条、小影2两条、小影3两条，不按题材固定到某个员工，不安排论文专刊。配额为0的岗位不得选入，必须返回精确target个不同的候选索引。"})
         for entry in decision.get('selected', []):
             if isinstance(entry, dict) and type(index := entry.get('candidate_index')) is int:
                 entry['candidate_index'] = shortlist[index] if 0 <= index < len(shortlist) else None
@@ -926,7 +934,7 @@ def _ensure_visual_support(run_id, item_id):
     from services.factory_papers import is_paper_story, collect_paper
     with SessionLocal() as db:
         item, run = db.get(FactoryItem, item_id), db.get(FactoryRun, run_id)
-        if run.settings_snapshot.get("visual_style") != "tech_montage" or editor_id(item) != "producer2":
+        if run.settings_snapshot.get("visual_style") != "tech_montage":
             return
         facts = _sources_for(item.brief.get("source_ids", []), run.sources)
         brief = dict(item.brief)
@@ -1288,8 +1296,6 @@ def _render(run_id, item_id):
         if visual_style == 'tech_montage' and run.settings_snapshot.get('cyberpunk_style'):
             content['cyberpunk_style'] = True
         if media.get("video_path") and Path(media["video_path"]).is_file():
-            if owner == "producer2" and media.get("voice_profile") != "calm_male":
-                raise ValueError("这份未发布论文仍是旧声线，需要按沉稳男声重制后交付")
             from services.factory_montage import validate_publication_media
             from services.factory_papers import require_paper_publication
             validate_publication_media(media)
@@ -1299,11 +1305,7 @@ def _render(run_id, item_id):
     ensure_memory_available()
     _save_item(item_id, status="rendering", error=None)
     directory = FACTORY_DIR / run_id / item_id
-    if owner == "producer2":
-        # A new voice gets a separate delivery directory. Keep the previous
-        # unsubmitted candidate and its packages available for audit.
-        directory = directory / "voice-calm-male"
-        content = {**content, "voice_profile": "calm_male", "editor_id": owner}
+    content = {**content, "editor_id": owner}
     assets = []
     if visual_style == "tech_montage" and brief.get("paper_document"):
         from services.factory_papers import paper_assets
@@ -1349,7 +1351,7 @@ def _render(run_id, item_id):
         raise ValueError("不支持的画面风格")
     if content.get('editorial_policy_version', 1) >= 2:
         from services.factory_editorial_policy import validate_track_assets
-        validate_track_assets(owner, assets)
+        validate_track_assets(owner, assets, paper_document=content.get("paper_document"))
     if assets:
         from services.factory_montage import validate_assets, require_footage_budget
         assets = validate_assets(assets)
@@ -1379,8 +1381,6 @@ def _render(run_id, item_id):
             owner_voice = selected_owner_voice(db)
         options = {'owner_voice':owner_voice} if owner_voice else {}
         voice = synthesize_factory_audio(item_id, content, directory, **options)
-        if owner == "producer2" and voice.get("voice_profile") not in {"calm_male", "owner_clone"}:
-            raise ValueError("论文配音未使用要求的沉稳男声，停止交付")
         check_cancel(run_id)
         if target_duration and abs(voice["duration"] - target_duration) > 15:
             with SessionLocal() as db:
@@ -1428,7 +1428,7 @@ def _render(run_id, item_id):
         from services.factory_montage import build_shot_plan, read_subtitle_cues, validate_editor_cut_plan
         cues = read_subtitle_cues(Path(voice['subtitle_path']))
         try:
-            if content.get('actual_cut_plan') and owner != 'producer2':
+            if content.get('actual_cut_plan') and not uses_paper_layout(content):
                 validate_editor_cut_plan(content, cues, assets, content['actual_cut_plan'], voice['duration'])
             else:
                 build_shot_plan(content, cues, assets, voice['duration'])
@@ -1442,7 +1442,7 @@ def _render(run_id, item_id):
                 'actual_cut_plan': arrangement.get('actual_cut_plan')}
             _save_item(item_id, content=content)
         media = render_tech_montage(item_id, content, voice["audio_path"], voice["subtitle_path"], assets, directory,
-                                   shot_plan=content.get('actual_cut_plan') if owner != 'producer2' else None)
+                                   shot_plan=content.get('actual_cut_plan') if not uses_paper_layout(content) else None)
         media.update(tts_engine=voice["tts_engine"], speech_timings_path=voice["speech_timings_path"], style="tech_montage")
         media.update({key: voice.get(key) for key in ("voice_profile", "voice_name", "voice_label", "voice_rate", "voice_pitch", "voice_reference_sha256")})
         if voice.get('speech_alignment'):
@@ -1522,7 +1522,7 @@ def _package(run_id, item_id):
                              and design.get('text_rendered') == content['title']
                              and (p['platform'] != 'douyin' and not shared or design.get('lines') == frame_title_layout(content['title'], 'douyin', caption_safe_area=bool(caption_safe_version))[1])
                              and quality.get('opening_mode') == 'first_frame_title'))
-                    and (p['platform'] != 'douyin' and not shared or (quality.get('persistent_title') is (content.get('editor_id') != 'producer2')
+                    and (p['platform'] != 'douyin' and not shared or (quality.get('persistent_title') is (not uses_paper_layout(content))
                          and (not brand or (quality.get('branding_signature') == brand['signature']
                               and quality.get('source_attribution_integrated') is True))))
                     and p.get('source_media_fingerprint') == media.get('fingerprint')
@@ -1633,7 +1633,7 @@ def _package(run_id, item_id):
         if caption_safe_version:
             finish_options['caption_safe_area_version'] = caption_safe_version
         if platform == 'douyin' or shared:
-            paper_style = content.get('editor_id') == 'producer2'
+            paper_style = uses_paper_layout(content)
             finish_options.update(persistent_title=not paper_style, branding=brand,
                                   attribution_y=1760 if paper_style else 1420 if caption_safe_version else 700)
         if reuse_finish:

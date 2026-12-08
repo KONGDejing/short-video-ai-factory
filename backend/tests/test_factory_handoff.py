@@ -39,7 +39,9 @@ def test_missing_extras_produce_complete_copyable_handoff_without_new_facts():
     assert handoff["sources"] == content["sources"]
     assert content["sources"][0]["url"] in files["资料来源.txt"]
     assert "2026-11-10" in files["资料来源.txt"]
-    assert "小影4条、小影3两条" in files["手动发布说明.txt"]
+    assert "小影每天3条，小影2和小影3每天各2条" in files["手动发布说明.txt"]
+    assert "其余3条分配快手自动发布" in files["手动发布说明.txt"]
+    assert "每周论文自动排产已停用" in files["手动发布说明.txt"]
     assert (content, variant) == before
 
 

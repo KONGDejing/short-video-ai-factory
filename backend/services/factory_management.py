@@ -16,12 +16,12 @@ from services.factory_editorial_policy import POLICY
 WEEKS = [
     {"week": 1, "focus": "建立基线、修复交付，验证150秒样片", "actions": ["同一主题只改变开场方式做对照", "每日核对原始资料、声音与画面", "根据用户提供的官方数据建立基线，保留统计日期"], "decision": "先保证真实完整的交付与数据；样片不过关就返工，不用重复视频凑产量"},
     {"week": 2, "focus": "优化开头和讲解结构", "actions": ["每个平台至少比较3组同系列内容", "单独比较问题式与结果式开场", "根据评论里的真实疑问补充下一条选题"], "decision": "样本不足就继续收集，不把一次高播放当规律"},
-    {"week": 3, "focus": "形成系列，验证持续关注理由", "actions": ["在每日小影4条、小影3三条内调整选题，不增加制作名额", "比较两种自然关注提醒，每次只变一个因素", "B站专题用多个来源解释一个完整问题"], "decision": "同时检查完播与净增粉丝，避免只追播放或堆砌热点"},
+    {"week": 3, "focus": "形成系列，验证持续关注理由", "actions": ["三位剪辑师共同做科技传播，小影每天3条、小影2和小影3每天各2条，共7条内调整选题", "比较两种自然关注提醒，每次只变一个因素", "B站专题用多个来源解释一个完整问题"], "decision": "同时检查完播与净增粉丝，避免只追播放或堆砌热点"},
     {"week": 4, "focus": "复核可重复的内容方式", "actions": ["复测表现较好的结构，核对相同统计周期", "停止反复低效且没有明确改进依据的内容套路", "提交四平台月报、遗留问题和下月安排"], "decision": "报告未达标平台与原因，不承诺必然涨粉，不买粉、不互粉冲数"},
 ]
 RHYTHM = [
-    {"time": "排期开工时", "owner": "老周 / 小探", "task": "按当前日配额筛选有出处和真实画面的候选；论文由小影2每周单独2条"},
-    {"time": "制作过程中", "owner": "小文 / 小影 / 小审", "task": "按步骤交接；脚本、素材对齐或时长不合格时有界返工"},
+    {"time": "排期开工时", "owner": "老周 / 小探", "task": "按每天7条科技视频筛选有出处和真实画面的候选；小影每天3条、小影2和小影3每天各2条"},
+    {"time": "制作过程中", "owner": "小文 / 三位剪辑师 / 小审", "task": "按步骤交接；脚本、素材对齐或时长不合格时有界返工"},
     {"time": "每30秒", "owner": "老周", "task": "巡检生产、内存、失败和不确定回执，更新问题责任人"},
     {"time": "收到用户提供的数据后", "owner": "小数", "task": "整理本人提供的官方统计，保留日期、周期与缺失字段；不自动浏览账号后台"},
     {"time": "各平台发布时段", "owner": "小麦", "task": "按启用平台交付成片和文案。视频任务与小红书长文各自登记，提交保留官方回执。"},
@@ -38,7 +38,7 @@ UPGRADES = {
     "publisher": "逐条交付标题、正文、话题、封面文字、钩子、AI说明、置顶评论及真实问题回复模板；提示用户核对历史提交，未经本人确认不记录已发布。",
     "analyst": "用同平台同周期比较，区分新增和净增、当前粉丝和累计统计；缺失数据不填0，不将账号整体涨粉归因给单条。",
 }
-UPGRADES["producer2"] = "真实论文PPT讲解，保留原文、方法图和实验结果高亮；沉稳男声，研究条件与局限讲清楚。"
+UPGRADES["producer2"] = "每天2条科技传播视频，覆盖科技热点、机器人、AI落地和新装备；采用真实动态画面与对应口播，落实来源、时间码和历史画面去重。"
 UPGRADES["producer3"] = "为自己负责的视频打磨开场、转折和结尾；热点画面标明事件出处与时间，不能靠无关镜头制造刺激。"
 UPGRADES['engineer'] = '以可复现的故障、回归测试、代码提交和部署证据验收；不能通过隐藏失败或降低质量要求消除报警。'
 
@@ -53,7 +53,7 @@ def _delivery_policy(config=None):
         "single_platform_per_original": True, "max_per_platform_per_day": 4, "platform_daily_limit": 4,
         "delivery_format": "one-zip-per-original", "daily_zip_target": target,
         "manual_platforms": ["xiaohongshu", "kuaishou"], "kuaishou_daily_limit": limits.get("kuaishou", 0), "platform_daily_limits": limits,
-        "douyin_per_editor": None, "weekly_paper_target": 2, "weekly_paper_weekdays": [2, 5], "manual_originals_per_day": target,
+        "douyin_per_editor": None, "weekly_paper_target": 0, "weekly_paper_weekdays": [], "manual_originals_per_day": target,
         "account_automation_enabled": True, "automated_platforms": list(limits),
         "analytics_mode": "manual_or_historical"}
 
@@ -161,7 +161,7 @@ def sync_work_orders(db, state, analytics, now):
     delivered = sum(_handoff_complete(i, delivery_jobs) for i in ready)
     connected = sum(p.get("status") == "connected" for p in analytics["platforms"])
     specs = [
-        ("researcher", "05:00", "选题与素材清单", f"至少{target}份有正文与出处的资料；优先有实拍的机器人、新装备、航天、无人驾驶与展会新闻。交接实际原片宽高、日期及动作时间码，动态原片短边至少1080像素；论文单列每周任务", min(sum(bool(s.get("url") and s.get("text")) for r in runs for s in r.sources), sum(len(r.plan.get("candidates", [])) for r in runs)), target),
+        ("researcher", "05:00", "选题与素材清单", f"至少{target}份有正文与出处的资料；优先有实拍的机器人、新装备、航天、无人驾驶与展会新闻。交接实际原片宽高、日期及动作时间码，动态原片短边至少1080像素；按三位剪辑师的科技传播任务交接", min(sum(bool(s.get("url") and s.get("text")) for r in runs for s in r.sources), sum(len(r.plan.get("candidates", [])) for r in runs)), target),
         ("researcher3", "05:15", "给小影3交接海外人物及公司事件素材", "每条交接保留原文逐字证据、事件日期、画面需求；实际下载另记，不以线索数量冒充素材", sum(bool(i.brief.get("research_packet")) for i in items if i.run_id in current_run_ids and editor_id(i) == "producer3"), quotas["producer3"]),
         ("writer", "05:30", "完成约150秒口播脚本", "每条脚本独立审核通过，开头承诺与自然关注提醒进入正文", len(approved), target),
         ("reviewer", "05:50", "核验事实、分镜与成片技术结果", "脚本审核与素材描述审核通过，成片技术检查有记录；逐帧语义抽检另列待验收", sum(i.review.get("approved") is True and i.content.get("editorial_review", {}).get("approved") is True and bool(i.media.get("quality")) for i in ready), target),
@@ -176,8 +176,8 @@ def sync_work_orders(db, state, analytics, now):
             old = db.get(FactoryWorkOrder, f'daily:{local.date()}:{owner}')
             if old:
                 old.status = 'completed'
-                old.title = '论文岗位改为每周独立2条，不参与日常排产'
-                old.evidence = {'resolution':'旧每日论文任务已替换，未计为成片交付','done':0,'required':0,'checked_at':now.isoformat()}
+                old.title = '本批次无分配配额，不计成片交付'
+                old.evidence = {'resolution':'按当前批次配额调整，未计为成片交付','done':0,'required':0,'checked_at':now.isoformat()}
             continue
         specs.insert(2 + index, (owner, "05:45", f"独立制作{required}条约150秒视频", "按本人配额交付，缺选题不能挪用其他岗位名额；成片实际135–165秒，保留脚本、配音、素材来源、分镜与审核记录",
                                sum(i in ready for i in assigned), required))

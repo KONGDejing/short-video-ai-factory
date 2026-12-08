@@ -485,15 +485,12 @@ def test_memory_pressure_stops_new_submission_without_changing_prepared_job(publ
         publishing.submit.assert_not_called()
 
 
-def test_paper_editor_requires_requested_male_voice_before_new_submission(publishing):
+def test_second_editor_can_submit_science_with_selected_female_voice(publishing):
     with publishing.sessions() as db:
         item=db.get(FactoryItem,publishing.item_id)
         item.brief={**item.brief,'editor_id':'producer2'}
         db.commit()
-        with pytest.raises(ValueError,match='沉稳男声'):
-            factory_publishing.begin_publication(db,item.id,'prepare')
-        publishing.submit.assert_not_called()
-        item.media={**item.media,'voice_profile':'calm_male'}
+        item.media={**item.media,'voice_profile':'default'}
         db.commit()
         job=factory_publishing.begin_publication(db,item.id,'prepare')
         assert job.status=='queued'

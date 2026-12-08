@@ -76,7 +76,7 @@ def test_work_orders_are_durable_idempotent_and_keep_bilibili_separate(db):
     manager.sync_work_orders(db, state, analytics, now)
     daily = db.query(FactoryWorkOrder).filter_by(kind="daily").all()
     long = db.query(FactoryWorkOrder).filter_by(kind="bilibili").all()
-    assert len(daily) == 9 and len(long) == 8
+    assert len(daily) == 10 and len(long) == 8
     assert all(r.status != "completed" for r in daily)
     assert all(r.status == "blocked" and r.evidence["seconds_range"] == [360, 600] for r in long)
     assert db.get(FactoryGrowthPlan, 1).policy["bilibili"]["weekly_count"] == 2
@@ -84,7 +84,8 @@ def test_work_orders_are_durable_idempotent_and_keep_bilibili_separate(db):
     assert policy["shorts_per_day"] == 7 and policy["max_short_submissions_per_day"] == 7
     assert policy["automated_platforms"] == ["douyin", "kuaishou", "xiaohongshu"]
     assert policy["platform_delivery_modes"]["kuaishou"] == "automated"
-    assert policy["editor_quotas"] == {"producer": 4, "producer2": 0, "producer3": 3}
+    assert policy["editor_quotas"] == {"producer": 3, "producer2": 2, "producer3": 2}
+    assert policy["weekly_paper_target"] == 0 and policy["weekly_paper_weekdays"] == []
     assert all(order.evidence["required"] == policy["editor_quotas"][order.owner] for order in daily if order.owner in policy["editor_quotas"])
 
 
@@ -118,10 +119,13 @@ def test_editor_work_orders_keep_two_required_when_only_one_is_assigned(db):
     db.add(FactoryItem(run_id=run.id, position=0, status="completed", brief={"editor_id": "producer2"}, media={"duration": 150}))
     db.add(FactoryItem(run_id=run.id, position=1, status="deferred", brief={"editor_id": "producer2"}, media={"duration": 150}))
     db.commit()
-    manager.sync_work_orders(db, {"summary": {"target": 6, "fully_submitted_slots": 0}}, {"platforms": []}, now)
+    manager.sync_work_orders(db, {"summary": {"target": 7, "fully_submitted_slots": 0}}, {"platforms": []}, now)
     editor_orders = db.query(FactoryWorkOrder).filter(FactoryWorkOrder.kind == "daily", FactoryWorkOrder.owner.in_(["producer", "producer2", "producer3"])).all()
-    assert len(editor_orders) == 2
-    assert {row.owner: row.evidence['required'] for row in editor_orders} == {'producer':4,'producer3':2}
+    assert len(editor_orders) == 3
+    assert {row.owner: row.evidence['required'] for row in editor_orders} == {'producer':3,'producer2':2,'producer3':2}
+    second_editor = next(row for row in editor_orders if row.owner == 'producer2')
+    assert second_editor.evidence['done'] == 1
+    assert second_editor.status == 'in_progress'
 
 
 def test_incident_disposition_never_converts_failed_job_or_video_into_published(db, monkeypatch):
@@ -233,11 +237,11 @@ def test_unassigned_editor_becomes_director_incident_and_is_not_counted_as_video
     from services import factory_operations as operations
     from services.factory_editorial_policy import POLICY
     now=datetime(2026,11,17,4,tzinfo=timezone.utc)  # noon in Beijing
-    db.add(FactoryConfig(id=1, daily_target=6))
-    run=FactoryRun(target_count=6,status='partial',active_slot=None,created_at=datetime(2026,11,16,16,30),
+    db.add(FactoryConfig(id=1, daily_target=7))
+    run=FactoryRun(target_count=7,status='partial',active_slot=None,created_at=datetime(2026,11,16,16,30),
         settings_snapshot={'distribution_policy':POLICY,'target_duration_seconds':150})
     db.add(run);db.flush()
-    for index,owner in enumerate(['producer','producer','producer','producer']):
+    for index,owner in enumerate(['producer','producer','producer','producer2','producer2']):
         db.add(FactoryItem(run_id=run.id,position=index,status='failed',created_at=datetime(2026,11,16,17),
             brief={'editor_id':owner,'distribution':{'day':'2026-11-17'}}))
     db.commit()
@@ -248,7 +252,7 @@ def test_unassigned_editor_becomes_director_incident_and_is_not_counted_as_video
     manager.sync_work_orders(db,state,{'platforms':[]},now)
     incident=db.get(FactoryWorkOrder,'issue:coverage:2026-11-17:producer3')
     assert incident.status=='blocked'
-    for position in (4,5):
+    for position in (5,6):
         db.add(FactoryItem(run_id=run.id,position=position,status='planned',created_at=datetime(2026,11,17,4),
             brief={'editor_id':'producer3','distribution':{'day':'2026-11-17'}}))
     db.commit()

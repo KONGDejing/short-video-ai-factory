@@ -119,8 +119,12 @@ def test_material_gap_keeps_valid_topics_running_and_final_report_partial(isolat
 
     def respond(_run, role, payload, **_):
         if role == 'researcher':
+            assert '每周研究突破快讯' not in payload['editor_specialties']
+            assert '三位剪辑师均做真实科技传播' in payload['editor_specialties']
             return {'candidates': [*candidates, invalid]}
         if role == 'director':
+            assert '论文归小影2' not in payload['quota_instruction']
+            assert '三位剪辑师均做真实科技传播' in payload['quota_instruction']
             assert payload['target'] == 3
             assert payload['editor_quotas'] == {'producer': 2, 'producer2': 0, 'producer3': 1}
             return {'selected': [{'candidate_index': n} for n in range(3)]}
@@ -132,7 +136,7 @@ def test_material_gap_keeps_valid_topics_running_and_final_report_partial(isolat
     with isolated_factory() as db:
         run = db.get(FactoryRun, run_id)
         assert run.target_count == 6
-        assert run.plan['material_shortfall'] == {'producer': 2, 'producer2': 0, 'producer3': 2}
+        assert run.plan['material_shortfall'] == {'producer': 1, 'producer2': 2, 'producer3': 1}
         assert assign_editors(db, run_id) == {'producer': 2, 'producer2': 0, 'producer3': 1}
         items = db.query(FactoryItem).filter_by(run_id=run_id).all()
         assert len(items) == 3 and all(i.brief['title'] != invalid['title'] for i in items)

@@ -1,5 +1,6 @@
 """Reference vision uses actual image attachments and the configured billing route."""
 import json
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -77,7 +78,8 @@ def test_malformed_comparison_cannot_replace_valid_previous_analysis(monkeypatch
     assert distill_service.analyze_blogger_content(['实际稿'],factory_metadata=[{'item_id':'current'}]) is None
 
 
-def test_factory_samples_use_latest_real_nonpaper_exports_and_preserve_tracks(tmp_path,monkeypatch):
+@pytest.mark.parametrize("historical_paper", [False, True])
+def test_factory_samples_use_latest_real_nonpaper_exports_and_preserve_tracks(tmp_path,monkeypatch,historical_paper):
     from datetime import datetime,timedelta
     from sqlalchemy import create_engine, null
     from sqlalchemy.orm import Session
@@ -106,12 +108,12 @@ def test_factory_samples_use_latest_real_nonpaper_exports_and_preserve_tracks(tm
             (current,1,'producer','readable.mp4','science_editorial_focus_v2'),
             (current,2,'producer2','paper.mp4',''),(current,3,'producer3','news.mp4','')]:
             path=storage/name;path.write_bytes(b'fixture')
-            db.add(FactoryItem(run_id=run.id,position=position,status='completed',content={'title':name,'editor_id':owner,'presentation_style':style},
+            db.add(FactoryItem(run_id=run.id,position=position,status='completed',content={'title':name,'editor_id':owner,'presentation_style':style, **({'paper_document':{'id':'historical'}} if historical_paper and owner=='producer2' else {})},
                 packages=[{'platform':'douyin','video_path':str(path)}]))
         db.commit()
         images,metadata=reference_visuals.sample_factory_comparison(db,tmp_path/'samples')
-        assert sampled==['readable.mp4','news.mp4']
-        assert len(images)==1 and [m['editor_id'] for m in metadata]==['producer','producer3']
-        assert [m['image_panel'] for m in metadata]==['上半部分','下半部分']
+        assert sampled == (['readable.mp4','news.mp4'] if historical_paper else ['readable.mp4','paper.mp4','news.mp4'])
+        assert len(images)==1 and [m['editor_id'] for m in metadata] == (['producer','producer3'] if historical_paper else ['producer','producer2','producer3'])
+        assert [m['image_panel'] for m in metadata] == (['上半部分','下半部分'] if historical_paper else ['第1部分','第2部分','第3部分'])
         assert all(m['sample_role']=='factory_film' for m in metadata)
     engine.dispose()

@@ -121,6 +121,7 @@ def publication_usage(db, platform, day, *, include_prepares=False,
 
 def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shanghai', now=None):
     from services.factory_team import editor_id
+    from services.factory_editorial_policy import uses_paper_layout
     from services.factory_makeup import authorized_makeup, authorized_owner_crosspost, authorized_owner_extra
     from services.factory_breaking_news import registered_order
     if platform not in PLATFORM_LIMITS:
@@ -134,9 +135,8 @@ def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shangha
         raise ValueError('作品需要有效的日常分发计划')
     today = local_day(now, timezone_name)
     owner = editor_id(item)
-    if (owner not in {'producer', 'producer3'} or run.settings_snapshot.get('production_kind') == 'weekly_papers'
-            or item.brief.get('editor_track') == 'paper_explainer'
-            or item.content.get('editor_id') == 'producer2'):
+    if (owner not in {'producer', 'producer2', 'producer3'} or run.settings_snapshot.get('production_kind') == 'weekly_papers'
+            or uses_paper_layout(item.content, item.brief)):
         raise ValueError('论文视频走每周人工交付')
     timestamp = now or datetime.now(timezone.utc)
     if timestamp.tzinfo is None:
@@ -269,8 +269,8 @@ def assign_distribution(db, run_id, day=None, slots=None, proposal=None):
                 raise ValueError('每周论文批次只接小影2，禁止选择抖音')
             nominations = set()
         else:
-            if any(editor_id(i) == 'producer2' for i in group):
-                raise ValueError('论文只能走每周独立批次，不能混入日常6条')
+            if any(i.brief.get('editor_track') == 'paper_explainer' for i in group):
+                raise ValueError('论文专岗已停用，不能混入日常科技传播排产')
             daily = [i for i in items if i.id not in {x.id for x in group}
                 and i.brief.get('distribution', {}).get('policy') == CURRENT_DISTRIBUTION_POLICY
                 and i.brief.get('distribution', {}).get('day') == planned
@@ -286,9 +286,11 @@ def assign_distribution(db, run_id, day=None, slots=None, proposal=None):
                               or i.brief['distribution'].get('platform') in limits)
                          and not i.brief.get('distribution', {}).get('carried_from')
                          and not (carried_from and i.run_id == run.id)]
+            caps = ({'producer': 3, 'producer2': 2, 'producer3': 2}
+                    if run.settings_snapshot.get('editorial_policy_version', 1) >= 6
+                    else {'producer': 4, 'producer2': 2, 'producer3': 3 if multi else 2})
             if (len(originals) > (DAILY_OUTPUT if multi else 6)
-                    or sum(editor_id(i) == 'producer' for i in originals) > 4
-                    or sum(editor_id(i) == 'producer3' for i in originals) > (3 if multi else 2)):
+                    or any(sum(editor_id(i) == owner for i in originals) > cap for owner, cap in caps.items())):
                 raise ValueError('当天原创数量或剪辑岗位配额已用完')
             reserved = reserved_item_ids(db, 'douyin', planned, include_prepares=True,
                 timezone_name=run.settings_snapshot.get('timezone', 'Asia/Shanghai'))

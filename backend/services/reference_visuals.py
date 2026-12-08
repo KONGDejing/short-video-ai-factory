@@ -31,6 +31,7 @@ def sample_factory_comparison(db, target):
     from models.factory import FactoryItem, FactoryRun
     from config import settings
     from services.video_downloader import valid_video
+    from services.factory_editorial_policy import uses_paper_layout
 
     rows = db.query(FactoryItem, FactoryRun).join(FactoryRun, FactoryRun.id == FactoryItem.run_id).filter(
         FactoryItem.status == 'completed').order_by(FactoryRun.created_at.desc(), FactoryItem.position).limit(36).all()
@@ -39,7 +40,7 @@ def sample_factory_comparison(db, target):
         if run.settings_snapshot.get('production_kind') in {'weekly_papers', 'superseded_daily'}:
             continue
         owner = item.content.get('editor_id') or item.brief.get('editor_id')
-        if owner not in {'producer', 'producer3'}:
+        if owner not in {'producer', 'producer2', 'producer3'} or uses_paper_layout(item.content, item.brief):
             continue
         package = next((p for p in item.packages or [] if p.get('platform') == 'douyin'), None)
         if not package or not package.get('video_path'):
@@ -53,7 +54,7 @@ def sample_factory_comparison(db, target):
             break
         if owner not in selected or item.content.get('presentation_style') == 'science_editorial_focus_v2':
             selected[owner] = (item, source)
-    for owner in ('producer', 'producer3'):
+    for owner in ('producer', 'producer2', 'producer3'):
         if owner not in selected:
             continue
         item, source = selected[owner]
@@ -76,7 +77,7 @@ def sample_factory_comparison(db, target):
         for index, (sheet, metadata) in enumerate(zip(sheets, measurements)):
             draw.text((12, top + 8), '本厂成片：' + str(metadata['title'])[:35], font=_font(20), fill='white')
             canvas.paste(sheet, (0, top + 44))
-            metadata['image_panel'] = '上半部分' if index == 0 else '下半部分'
+            metadata['image_panel'] = ('上半部分' if index == 0 else '下半部分') if len(sheets) == 2 else f'第{index + 1}部分'
             top += sheet.height + 44
             sheet.close()
         combined = Path(target) / 'factory-comparison-combined.jpg'

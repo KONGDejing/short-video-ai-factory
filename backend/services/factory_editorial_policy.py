@@ -6,9 +6,9 @@ from pathlib import Path
 import re
 
 POLICY = 'douyin-four-random-v1'
-DAILY_EDITORS = ('producer', 'producer3')
-WEEKLY_PAPER_DAYS = (2, 5)  # Wednesday and Saturday in Asia/Shanghai
-WEEKLY_PAPER_TARGET = 2
+DAILY_EDITORS = ('producer', 'producer2', 'producer3')
+WEEKLY_PAPER_DAYS = ()
+WEEKLY_PAPER_TARGET = 0
 EDITOR_IDS = ('producer', 'producer2', 'producer3')
 MANUAL_PLATFORMS = ('xiaohongshu', 'kuaishou')
 SPACE_TOPIC_PATTERN = (
@@ -59,11 +59,18 @@ def matching_people(source):
     return found
 
 
-def validate_track_assets(owner, assets):
-    if owner != 'producer2' and assets and all(a.get('kind') == 'paper_page' for a in assets):
-        raise ValueError('小影与小影3必须交付动态科技场景或新闻故事，不能把整片降级为论文/公告PPT；请补充对应素材')
+def uses_paper_layout(content, brief=None):
+    """Historical document layouts follow evidence, never an employee's ID."""
+    return bool((content or {}).get('paper_document') or (brief or {}).get('paper_document')
+                or (content or {}).get('editor_track') == 'paper_explainer'
+                or (brief or {}).get('editor_track') == 'paper_explainer')
+
+
+def validate_track_assets(owner, assets, *, paper_document=None):
+    if not paper_document and assets and all(a.get('kind') == 'paper_page' for a in assets):
+        raise ValueError('三位剪辑师必须交付动态科技场景或新闻故事，不能把整片降级为论文/公告PPT；请补充对应素材')
 
 
 def validate_track_picture_coverage(owner, quality):
-    if owner != 'producer2' and quality.get('dynamic_coverage', 0) < .75:
-        raise ValueError('小影/小影3的主体必须是动态科技场景或新闻画面，原文证据不能取代整片；动态覆盖不足75%')
+    if quality.get('dynamic_coverage', 0) < .75:
+        raise ValueError('三位剪辑师的主体必须是动态科技场景或新闻画面，原文证据不能取代整片；动态覆盖不足75%')

@@ -847,6 +847,7 @@ def render_tech_montage(item_id: str, content: dict, audio_path: Path, subtitle_
     if any(a["kind"] == "paper_page" for a in prepared):
         from services.factory_papers import validate_paper_scenes
         paper_evidence = validate_paper_scenes(content.get("scenes", []), prepared, content.get("document_evidence_sources"))
+    from services.factory_editorial_policy import uses_paper_layout
     cues = read_subtitle_cues(subtitle_path)
     plan = (validate_editor_cut_plan(content, cues, prepared, shot_plan, duration) if shot_plan is not None
             else build_shot_plan(content, cues, prepared, duration))
@@ -858,7 +859,7 @@ def render_tech_montage(item_id: str, content: dict, audio_path: Path, subtitle_
                     for a in prepared if a['id'] in used_source_ids and a['kind'] != 'paper_page'],
         'scope': 'decoded_source_dimensions; paper_pages_separately_validated; visual_review_still_required',
     }
-    if content.get('editorial_policy_version', 1) >= 2 and content.get('editor_id') != 'producer2':
+    if content.get('editorial_policy_version', 1) >= 2 and not uses_paper_layout(content):
         from services.factory_editorial_policy import validate_track_picture_coverage
         validate_track_picture_coverage(content.get('editor_id'), quality)
     if paper_evidence:
@@ -866,14 +867,14 @@ def render_tech_montage(item_id: str, content: dict, audio_path: Path, subtitle_
     target = Path(output_dir).resolve() / item_id
     target.mkdir(parents=True, exist_ok=True)
     presentation_style = content.get('presentation_style') or (
-        'science_editorial_safe_v3' if content.get('editorial_policy_version', 1) >= 2 and content.get('editor_id') != 'producer2'
+        'science_editorial_safe_v3' if content.get('editorial_policy_version', 1) >= 2 and not uses_paper_layout(content)
         else 'science_editorial_v1' if content.get('editorial_policy_version', 1) >= 2 else 'legacy')
-    if content.get('editorial_policy_version', 1) >= 2 and content.get('editor_id') != 'producer2':
+    if content.get('editorial_policy_version', 1) >= 2 and not uses_paper_layout(content):
         presentation_style = {'science_editorial_v1': 'science_editorial_safe_v3',
                               'science_editorial_focus_v2': 'science_editorial_focus_safe_v3'}.get(presentation_style, presentation_style)
     content = {**content, 'presentation_style': presentation_style}
     if content.get('cyberpunk_style'):
-        if content.get('editor_id') == 'producer2':
+        if uses_paper_layout(content):
             presentation_style = 'cyberpunk_paper'
         elif presentation_style in {'science_editorial_focus_v2', 'science_editorial_focus_safe_v3', 'cyberpunk_news_focus'}:
             presentation_style = 'cyberpunk_news_focus'

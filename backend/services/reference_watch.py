@@ -245,7 +245,7 @@ def check_watch(blogger_id):
 
 def reference_brief(agent_id, session_factory=None):
     """Current distilled style is input data, never evidence for today's news."""
-    if agent_id not in {'director', 'writer', 'producer', 'producer3', 'reviewer'}:
+    if agent_id not in {'director', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'}:
         return []
     from sqlalchemy import inspect
     with (session_factory or SessionLocal)() as db:

@@ -93,7 +93,7 @@ def analyze_blogger_content(transcripts: list[str], *, image_paths=None, video_m
             + '只比较实际提供的稿件、测量和可见抽帧，说明我们的成片哪里有差距，给出能验收的修改；用样本标题及采样秒数支持判断。'
             + '禁止从抽帧推断精确切镜频率、完整动作匹配、音色、语气、音画逐字同步或涨粉因果。语音仅能从文本讨论句式，实测片长不等于有效口播时长。'
             + '不能照搬对标的身份、脸、声线、固定署名和夸张判断。保留本工厂AI科技选题范围与三栏目职责。'
-            + 'owner只用director、writer、producer、producer3、publisher、reviewer；论文producer2不套该画风。'
+            + 'owner只用director、writer、producer、producer2、producer3、publisher、reviewer；三位剪辑师均参考真实科技传播画风。'
             + '具体优先比较开场是否有真实结果、素材主体面积与留白、短句及中段提问、字幕信息层级、解释是否连续推进；没有素材支持的改法标为后续试验。')
     attachments = list(image_paths or []) + list(factory_image_paths or [])
     try:
@@ -134,7 +134,7 @@ def analyze_blogger_content(transcripts: list[str], *, image_paths=None, video_m
                 value['viral_techniques'] = {**value['viral_techniques'], 'visual_style': value['visual_style']}
             if factory_metadata:
                 comparison = value.get('factory_comparison')
-                owners = {'director','writer','producer','producer3','publisher','reviewer'}
+                owners = {'director','writer','producer','producer2','producer3','publisher','reviewer'}
                 if (not isinstance(comparison, dict) or not isinstance(comparison.get('observed_gaps'), list)
                         or not isinstance(comparison.get('priority_actions'), list)):
                     return None

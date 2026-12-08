@@ -56,7 +56,7 @@ def resolve_voice_profile(content, voice=DEFAULT_VOICE):
     requested = content.get("voice_profile") or "default"
     if requested not in ("default", *VOICE_PROFILES):
         raise ValueError("未知配音声线配置")
-    if (requested == "calm_male" or content.get("editor_id") == "producer2"
+    if (requested == "calm_male"
             or voice == VOICE_PROFILES["calm_male"]["voice_name"]):
         return {"voice_profile": "calm_male", **VOICE_PROFILES["calm_male"]}
     return {"voice_profile": "default", "voice_name": voice, "voice_label": "默认声线",

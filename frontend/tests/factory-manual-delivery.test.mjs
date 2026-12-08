@@ -72,7 +72,7 @@ test('schedule is visible for either Douyin publishing or manual delivery', () =
   const props = { target: 6, releases: [{ id: 'fixture', status: 'manual_ready', platforms: ['douyin'],
     due_at: '2026-11-11T00:00:00+08:00', nominal_at: '2026-11-11T00:00:00+08:00' }] }
   assert.equal(render(ManualDeliveryPlan, { ...props, settings: { manual_delivery_enabled: false, publish_enabled: false } }), '')
-  assert.match(render(ManualDeliveryPlan, { ...props, settings: { manual_delivery_enabled: false, publish_enabled: true } }), /抖音4条 · 快手2条 · 小红书1条/)
+  assert.match(render(ManualDeliveryPlan, { ...props, settings: { manual_delivery_enabled: false, publish_enabled: true } }), /抖音4条 · 快手3条/)
   const html = render(ManualDeliveryPlan, { ...props, settings: { manual_delivery_enabled: true, publish_enabled: false } })
   assert.match(html, /发布与交付计划/)
   assert.match(html, /快手/)
@@ -162,4 +162,17 @@ test('Kuaishou transport failure is visible in the release channel', () => {
     const cleanup = effect()
     if (cleanup) cleanup()
   }
+})
+
+
+test('technology editors share daily production without a paper-only schedule', () => {
+  const settings = { daily_target: 7, publish_enabled: true, visual_style: 'tech_montage' }
+  const html = render(SettingsPanel, { settings, onSave() {}, onClose() {} })
+  assert.match(html, /小影每天3条，小影2和小影3各2条/)
+  assert.match(html, /真实动态画面/)
+  assert.doesNotMatch(html, /每周2条研究突破解读|论文单独交付/)
+  const plan = render(ManualDeliveryPlan, { settings, target: 7, releases: [] })
+  assert.match(plan, /抖音4条 · 快手3条/)
+  assert.match(plan, /三位剪辑师共同制作科技传播视频/)
+  assert.doesNotMatch(plan, /每周论文|小红书1条/)
 })

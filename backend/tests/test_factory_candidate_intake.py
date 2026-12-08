@@ -391,3 +391,18 @@ def test_generic_gemini_or_world_model_is_not_large_model_evolution(sessions, mo
     with sessions() as db:
         coverage = db.get(FactoryRun, run_id).plan["topic_coverage"]
         assert "大模型" in coverage["source_gaps"] and "大模型" in coverage["candidate_gaps"]
+
+
+def test_second_editor_requires_real_dynamic_materials_and_no_paper_shortcut():
+    evidence = source('launch')
+    brief = {'title':'新装备真实动作', 'category':'科技成果', 'editor_id':'producer2',
+             'editor_track':'technology_scenes', 'source_ids':['launch']}
+    accepted, diagnostics = service._eligible_candidates([brief], [evidence], 'tech_montage', with_diagnostics=True)
+    assert accepted == []
+    assert {r['code'] for r in diagnostics[0]['reasons']} == {'insufficient_verified_visuals'}
+    evidence['visual_assets'] = [asset(i) for i in range(3)]
+    assert service._eligible_candidates([brief], [evidence], 'tech_montage') == [brief]
+    paper = {**brief, 'category':'论文讲解', 'editor_track':'paper_explainer'}
+    accepted, diagnostics = service._eligible_candidates([paper], [evidence], 'tech_montage', with_diagnostics=True)
+    assert accepted == []
+    assert 'paper_track_retired' in {r['code'] for r in diagnostics[0]['reasons']}

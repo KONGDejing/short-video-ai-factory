@@ -152,7 +152,7 @@ def test_reference_methods_reach_editors_but_are_not_news_evidence(dbs):
     brief=watch.reference_brief('producer')
     assert brief[0]['version']==3 and '真实动作' in brief[0]['methods']
     assert brief[0]['last_check_status']=='blocked' and '不是本期新闻事实' in brief[0]['scope']
-    assert watch.reference_brief('producer2')==[]
+    assert watch.reference_brief('producer2')==watch.reference_brief('producer')
 
 
 def test_new_sample_pipeline_updates_dna_once_then_reuses_it(dbs,monkeypatch):

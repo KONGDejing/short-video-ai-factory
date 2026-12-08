@@ -144,7 +144,7 @@ def test_clock_mode_starts_one_task_at_saved_time_and_queues_when_busy(env, monk
     start.side_effect = create
     schedule.plan_production(db, config, second_now + timedelta(minutes=24))
     assert second.run_id and second.run_id != first.run_id
-    assert start.call_args.kwargs["editor_quota_override"]["producer3"] == 1
+    assert start.call_args.kwargs["editor_quota_override"]["producer2"] == 1
 
 
 def test_clock_production_uploads_as_soon_as_media_is_ready_even_after_fifteen_minutes(env):

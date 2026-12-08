@@ -8,7 +8,7 @@ def render_policy_document():
     p=editorial_policy()
     css='body{max-width:1150px;margin:35px auto;padding:0 20px;background:#0b1420;color:#e4edf6;font:16px/1.8 sans-serif}h1{font-size:28px}article{padding:20px;border:1px solid #34506a;border-radius:12px;margin:18px 0}a{color:#86d7ff}table{border-collapse:collapse;width:100%}th,td{padding:12px 8px;text-align:left;vertical-align:top;border-bottom:1px solid #314255}strong{color:#a8e5d5}.notice{padding:16px;background:#20372d;border-radius:10px}@media(max-width:700px){table{font-size:12px}td,th{padding:8px 4px}}'
     parts=['<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>三位剪辑师职责与发布规则</title><style>'+css+'</style>',
-        '<h1>三位剪辑师职责与发布规则</h1><p class="notice">每天小影4条、小影3三条。抖音4条、快手3条，各自发布独立原创，统一采用抖音成片风格。小影2每周额外制作2条研究突破解读，单独人工交付。短视频收到全部目标平台回执后清理本地媒体，发布记录保留。</p>']
+        '<h1>三位剪辑师职责与发布规则</h1><p class="notice">三位剪辑师共同制作科技传播视频：小影每天3条，小影2和小影3每天各2条，总共7条。抖音4条、快手3条，各自发布独立原创。短视频收到全部目标平台回执后清理本地媒体，发布记录保留。</p>']
     parts.append('<article><h2>' + escape(STRATEGY['positioning']) + '</h2><p>'
                  + escape(STRATEGY['audience_promise']) + '</p><p>'
                  + escape(STRATEGY['editorial_priority']) + '</p></article>')
@@ -22,5 +22,5 @@ def render_policy_document():
             name=person['name']+(' / '+person['chinese_name'] if person.get('chinese_name') else '')
             parts.append('<tr><td>'+str(person['number'])+'</td><td>'+escape(name)+'</td><td>'+escape(person['background'])+'</td><td>'+escape(person['watch_topics'])+'</td><td><a target="_blank" rel="noreferrer" href="'+escape(person['source_url'],quote=True)+'">资料入口</a></td></tr>')
         parts.append('</table>')
-    parts.append('<h2>执行约定</h2><ul>'+''.join('<li>'+escape(note)+'</li>' for note in p['notes'])+'</ul><p>平台开工和发布排期见工厂看板。论文周三、周六独立制作。提交回执与公开状态分别登记。</p>')
+    parts.append('<h2>执行约定</h2><ul>'+''.join('<li>'+escape(note)+'</li>' for note in p['notes'])+'</ul><p>平台开工和发布排期见工厂看板。三位剪辑师均参与每日科技传播任务；每周论文自动排产已停用。提交回执与公开状态分别登记。</p>')
     return ''.join(parts)

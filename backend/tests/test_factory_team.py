@@ -36,7 +36,7 @@ def test_persisted_defaults_plan_seven_originals(db):
     assert config.publish_jitter_seconds == 900
     assert config.platforms == ["douyin", "xiaohongshu", "kuaishou"]
     assert len(config.publish_times) * len(config.platforms) == 12
-    assert {owner:AGENT_MAP[owner]['daily_quota'] for owner in DAILY_EDITOR_QUOTAS} == {'producer':4,'producer2':0,'producer3':3}
+    assert {owner:AGENT_MAP[owner]['daily_quota'] for owner in DAILY_EDITOR_QUOTAS} == {'producer':3,'producer2':2,'producer3':2}
 
 
 @pytest.mark.parametrize("target", range(1, 8))
@@ -44,7 +44,7 @@ def test_partial_run_quotas_are_balanced_and_never_exceed_daily_caps(target):
     quotas = editor_quotas(target)
     assert sum(quotas.values()) == target
     assert set(quotas) == set(DAILY_EDITOR_QUOTAS)
-    assert quotas['producer'] <= 4 and quotas['producer2'] == 0 and quotas['producer3'] <= 3
+    assert quotas['producer'] <= 3 and quotas['producer2'] <= 2 and quotas['producer3'] <= 2
 
 
 @pytest.mark.parametrize("target", [0, 8, 10, True, 6.0])
@@ -56,7 +56,7 @@ def test_oversized_or_invalid_new_run_cannot_allocate_quotas(target):
 def test_selection_validation_returns_ordered_ids_without_mutation():
     plan = briefs(); original = deepcopy(plan)
     owners = validate_editor_plan(plan, [], editor_quotas(len(plan)))
-    assert owners == ["producer", "producer", "producer3", "producer", "producer", "producer3"]
+    assert owners == ["producer", "producer", "producer3", "producer2", "producer2", "producer3"]
     assert {key:Counter(owners)[key] for key in DAILY_EDITOR_QUOTAS} == editor_quotas(6) and plan == original
     # A paper's cited source takes priority over an inaccurate generic label.
     assert candidate_editor({"category": "科技动态", "source_ids": ["paper"]},
@@ -65,17 +65,17 @@ def test_selection_validation_returns_ordered_ids_without_mutation():
 
 def test_six_topics_are_rejected_when_track_quota_or_owner_is_wrong():
     plan = briefs(); plan[1]["category"] = "论文讲解"
-    with pytest.raises(ValueError, match="小影2需要0条、实际1条"):
+    with pytest.raises(ValueError, match="论文专岗已停用"):
         validate_editor_plan(plan, [], editor_quotas(len(plan)))
-    plan = briefs(); plan[1]["editor_id"] = "producer2"
-    with pytest.raises(ValueError, match="负责人不符合岗位"):
+    plan = briefs(); plan[1]["editor_id"] = "unknown"
+    with pytest.raises(ValueError, match="负责人不属于"):
         validate_editor_plan(plan, [], editor_quotas(len(plan)))
     with pytest.raises(ValueError, match="配额"):
         validate_editor_plan(briefs(), [], {"producer": 4, "producer2": 1, "producer3": 1})
 
 
 def seed(db, plan=None, quotas=True):
-    run = FactoryRun(target_count=6, sources=[], settings_snapshot={"editor_quotas": editor_quotas(6)} if quotas else {})
+    run = FactoryRun(target_count=6, sources=[], settings_snapshot={"editor_quotas": editor_quotas(6), "editorial_policy_version": 6} if quotas else {})
     db.add(run); db.flush()
     items = [FactoryItem(run_id=run.id, position=index, brief=brief) for index, brief in enumerate(plan or briefs())]
     db.add_all(items); db.commit()
@@ -95,7 +95,7 @@ def test_quota_assignment_skips_deferred_and_is_idempotent(db):
 def test_imbalanced_new_plan_is_rejected_before_any_assignment(db):
     plan = briefs(); plan[1]["category"] = "论文讲解"
     run, items = seed(db, plan)
-    with pytest.raises(ValueError, match="剪辑配额不匹配"):
+    with pytest.raises(ValueError, match="论文专岗已停用"):
         assign_editors(db, run.id)
     assert all("editor_id" not in item.brief for item in items)
 
@@ -103,7 +103,7 @@ def test_imbalanced_new_plan_is_rejected_before_any_assignment(db):
 def test_documented_material_shortfall_admits_ready_roles_without_changing_day_target(db):
     run, items = seed(db, [briefs()[0], briefs()[1], briefs()[2]])
     run.plan = {'production_quotas': {'producer': 2, 'producer2': 0, 'producer3': 1},
-                'material_shortfall': {'producer': 2, 'producer2': 0, 'producer3': 1}}
+                'material_shortfall': {'producer': 0, 'producer2': 2, 'producer3': 1}}
     db.commit()
     assert assign_editors(db, run.id) == {'producer': 2, 'producer2': 0, 'producer3': 1}
     assert run.target_count == 6 and run.settings_snapshot['editor_quotas'] == editor_quotas(6)

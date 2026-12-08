@@ -54,8 +54,8 @@ def voice_backend(monkeypatch):
 
 @pytest.mark.parametrize("routing", [
     {"voice_profile": "calm_male"},
-    {"editor_id": "producer2"},
-    {"editor_id": "producer2", "voice_profile": "default"},
+    {"editor_id": "producer2", "voice_profile": "calm_male"},
+    {"editor_id": "producer3", "voice_profile": "calm_male"},
 ])
 def test_calm_male_route_has_verified_options_and_reuses_own_cache(tmp_path, voice_backend, routing):
     calls, local = voice_backend
@@ -76,7 +76,7 @@ def test_voice_and_rate_change_invalidate_audio_cache(tmp_path, monkeypatch, voi
     calls, _ = voice_backend
     content = {"script": "先看论文真正解决了什么问题。"}
     female = factory_voice.synthesize_factory_audio("same-item", content, tmp_path)
-    male_content = {**content, "editor_id": "producer2"}
+    male_content = {**content, "editor_id": "producer2", "voice_profile": "calm_male"}
     male = factory_voice.synthesize_factory_audio("same-item", male_content, tmp_path)
     monkeypatch.setitem(factory_voice.VOICE_PROFILES["calm_male"], "voice_rate", "-10%")
     slower = factory_voice.synthesize_factory_audio("same-item", male_content, tmp_path)
@@ -125,7 +125,8 @@ def test_voice_profile_rejects_unknown_config_and_keeps_other_explicit_voice():
     assert profile["voice_name"] == "zh-CN-XiaoyiNeural" and profile["voice_rate"] == "+0%"
 
 
-def test_owner_voice_uses_exact_reference_and_never_calls_stock_voice(tmp_path,monkeypatch,voice_backend):
+@pytest.mark.parametrize("owner", ["producer", "producer2", "producer3"])
+def test_owner_voice_uses_exact_reference_and_never_calls_stock_voice(tmp_path,monkeypatch,voice_backend,owner):
     calls,_=voice_backend
     profile={'voice_profile':'owner_clone','voice_name':'clone:owner-sample','voice_label':'本人音色',
         'voice_rate':'+0%','voice_pitch':'+0Hz','voice_reference_sha256':'reference-one',
@@ -136,7 +137,7 @@ def test_owner_voice_uses_exact_reference_and_never_calls_stock_voice(tmp_path,m
         return [{'text':display_text,'start':0,'end':5}]
     clone=Mock(side_effect=local)
     monkeypatch.setattr(factory_voice.speech,'_cosyvoice_speech',clone)
-    content={'script':'机器人练习用的示范从哪里来？'}
+    content={'script':'机器人练习用的示范从哪里来？','editor_id':owner}
     first=factory_voice.synthesize_factory_audio('owner',content,tmp_path,owner_voice=profile)
     second=factory_voice.synthesize_factory_audio('owner',content,tmp_path,owner_voice=profile)
     assert first==second and first['tts_engine']=='cosyvoice2-owner-reference'
@@ -238,3 +239,11 @@ def test_edge_speech_accepts_tone_options_and_keeps_three_argument_calls(tmp_pat
     cues = asyncio.run(factory_voice.speech._edge_speech("论文", "zh-CN-YunyangNeural", tmp_path / "test.mp3", **options))
     assert captured == [(*expected, "WordBoundary", 10, 35)]
     assert cues == [{"text": "论文", "start": 0.1, "end": 2.1}]
+
+
+@pytest.mark.parametrize("owner", ["producer", "producer2", "producer3"])
+def test_editor_identity_never_overrides_current_default_voice(tmp_path, voice_backend, owner):
+    calls, _ = voice_backend
+    audio = factory_voice.synthesize_factory_audio("science", {"script": "真实镜头看科技新进展。", "editor_id": owner}, tmp_path)
+    assert audio["voice_profile"] == "default"
+    assert calls == [{"voice": "zh-CN-XiaoxiaoNeural", "rate": "+0%", "pitch": "+0Hz"}]

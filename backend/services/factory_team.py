@@ -5,7 +5,7 @@ from agents.registry import AGENT_MAP, EDITOR_IDS, DAILY_EDITOR_QUOTAS, DAILY_TA
 from models.factory import FactoryEvent, FactoryItem, FactoryRun
 
 
-DAILY_EDITOR_ORDER = ('producer', 'producer3', 'producer', 'producer', 'producer3', 'producer', 'producer3')
+DAILY_EDITOR_ORDER = ('producer', 'producer2', 'producer3', 'producer', 'producer2', 'producer3', 'producer')
 
 
 def editor_id(item):
@@ -16,22 +16,19 @@ def editor_id(item):
 
 def editor_quotas(target_count=DAILY_TARGET, production_kind='daily'):
     if production_kind == 'weekly_papers':
-        if type(target_count) is not int or not 1 <= target_count <= 2:
-            raise ValueError('论文每周最多2条，独立排产')
-        return {'producer': 0, 'producer2': target_count, 'producer3': 0}
+        raise ValueError('论文专岗与每周论文排产已停用')
     if type(target_count) is not int or not 1 <= target_count <= DAILY_TARGET:
         raise ValueError('每轮日常产量应为1–7条')
     counts = Counter(DAILY_EDITOR_ORDER[:target_count])
     return {owner: counts[owner] for owner in EDITOR_IDS}
 
 
-def _validated_quotas(quotas):
-    weekly = isinstance(quotas, dict) and quotas.get('producer2', 0) > 0
-    limits = {'producer': 0, 'producer2': 2, 'producer3': 0} if weekly else DAILY_EDITOR_QUOTAS
+def _validated_quotas(quotas, *, historical=False):
+    limits = {'producer': 4, 'producer2': 2, 'producer3': 3} if historical else DAILY_EDITOR_QUOTAS
     if (not isinstance(quotas, dict) or set(quotas) != set(EDITOR_IDS)
             or any(type(quotas[owner]) is not int or not 0 <= quotas[owner] <= limits[owner] for owner in EDITOR_IDS)
-            or not 1 <= sum(quotas.values()) <= (2 if weekly else DAILY_TARGET)):
-        raise ValueError('日常配额为小影最多4条、小影3最多3条；论文每周独立最多2条，不混入日常')
+            or not 1 <= sum(quotas.values()) <= DAILY_TARGET):
+        raise ValueError('日常配额为小影最多3条、小影2最多2条、小影3最多2条，合计最多7条')
     return dict(quotas)
 
 
@@ -39,11 +36,29 @@ def candidate_editor(brief, sources):
     from services.factory_papers import is_paper_story
     from services.factory_newsroom import is_newsroom_story
     cited = [source for source in sources if source.get('id') in brief.get('source_ids', [])]
+    if brief.get('editor_id') in EDITOR_IDS:
+        return brief['editor_id']
     if brief.get('editor_track') == 'technology_scenes':
         return 'producer'
     if is_paper_story(brief, cited) or brief.get('editor_track') == 'paper_explainer':
         return 'producer2'
     return 'producer3' if is_newsroom_story(brief) else 'producer'
+
+
+def allocate_candidate_editors(briefs, sources, quotas):
+    """Share unassigned science stories without inventing genre quotas or facts."""
+    counts = Counter(b.get('editor_id') for b in briefs if b.get('editor_id') in EDITOR_IDS)
+    assigned = []
+    for brief in briefs:
+        if brief.get('editor_id') in EDITOR_IDS:
+            assigned.append(dict(brief))
+            continue
+        preferred = candidate_editor(brief, sources)
+        available = [owner for owner in DAILY_EDITOR_ORDER if counts[owner] < quotas.get(owner, 0)]
+        owner = preferred if preferred in available else available[0] if available else preferred
+        counts[owner] += 1
+        assigned.append({**brief, 'editor_id': owner})
+    return assigned
 
 
 def _require_counts(counts, quotas):
@@ -58,11 +73,12 @@ def production_quotas(run):
     requested = (run.settings_snapshot or {}).get('editor_quotas')
     if requested is None:
         return None
-    requested = _validated_quotas(requested)
+    historical = (run.settings_snapshot or {}).get('editorial_policy_version', 1) < 6
+    requested = _validated_quotas(requested, historical=historical)
     partial = (run.plan or {}).get('production_quotas')
     if partial is None:
         return requested
-    partial = _validated_quotas(partial)
+    partial = _validated_quotas(partial, historical=historical)
     shortfall = (run.plan or {}).get('material_shortfall')
     if (not shortfall or any(partial[key] > requested[key] for key in requested)
             or sum(partial.values()) >= run.target_count
@@ -80,10 +96,13 @@ def validate_editor_plan(briefs, sources, quotas):
     quotas = _validated_quotas(quotas)
     if not isinstance(briefs, list) or not all(isinstance(brief, dict) for brief in briefs):
         raise ValueError("剪辑选题计划必须为对象数组")
-    owners = [candidate_editor(brief, sources) for brief in briefs]
-    for brief, owner in zip(briefs, owners):
-        if brief.get("editor_id") and brief["editor_id"] != owner:
-            raise ValueError("选题负责人不符合岗位：论文归小影2，人物/公司新闻归小影3，科技成果、硬件及现场展示归小影")
+    from services.factory_papers import is_paper_story
+    if any(is_paper_story(brief, [s for s in sources if s.get('id') in brief.get('source_ids', [])])
+           or brief.get('editor_track') == 'paper_explainer' for brief in briefs):
+        raise ValueError('论文专岗已停用，日常计划只接真实科技传播选题')
+    if any(brief.get('editor_id') and brief['editor_id'] not in EDITOR_IDS for brief in briefs):
+        raise ValueError('选题负责人不属于三位剪辑师')
+    owners = [candidate_editor(brief, sources) for brief in allocate_candidate_editors(briefs, sources, quotas)]
     _require_counts(Counter(owners), quotas)
     return owners
 
@@ -96,14 +115,17 @@ def assign_editors(db, run_id):
         FactoryItem.status != "deferred").order_by(FactoryItem.position).all()
     quotas = production_quotas(run) if run else None
     if quotas is not None:
-        quotas = _validated_quotas(quotas)
+        quotas = _validated_quotas(quotas, historical=(run.settings_snapshot or {}).get('editorial_policy_version', 1) < 6)
+        candidates = allocate_candidate_editors([item.brief or {} for item in items], run.sources or [], quotas)
         counts, pending = Counter({key: 0 for key in EDITOR_IDS}), []
-        for item in items:
+        for item, candidate in zip(items, candidates):
             brief = item.brief or {}
             started = item.status != "planned" or bool(item.content or item.media)
-            owner = editor_id(item) if brief.get("editor_id") in EDITOR_IDS or started else candidate_editor(brief, run.sources or [])
-            if not started and brief.get("editor_id") and owner != candidate_editor(brief, run.sources or []):
-                raise ValueError("未开工选题的负责人不符合论文或热点岗位")
+            owner = editor_id(item) if brief.get("editor_id") in EDITOR_IDS or started else candidate_editor(candidate, run.sources or [])
+            if not started and (run.settings_snapshot or {}).get('editorial_policy_version', 1) >= 6:
+                cited = [s for s in (run.sources or []) if s.get('id') in brief.get('source_ids', [])]
+                if is_paper_story(brief, cited) or brief.get('editor_track') == 'paper_explainer':
+                    raise ValueError('论文专岗已停用，不能新开论文制作')
             counts[owner] += 1
             if brief.get("editor_id") != owner:
                 pending.append((item, owner))

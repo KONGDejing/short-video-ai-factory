@@ -42,12 +42,12 @@ def batch(db, key='daily'):
 def test_saved_policy_retains_watch_scope_and_replaces_daily_paper_plan():
     p=editorial_policy()
     assert p['production']['daily_total']==7 and p['production']['douyin_daily_total']==4
-    assert p['production']['editor_daily_quotas']=={'producer':4,'producer2':0,'producer3':3}
-    assert p['production']['weekly_papers']['total']==2
+    assert p['production']['editor_daily_quotas']=={'producer':3,'producer2':2,'producer3':2}
+    assert p['production']['weekly_papers']['total']==0
     assert len(p['people'])==50 and Counter(x['region'] for x in p['people'])=={'海外':40,'国内':10}
     assert {'Geoffrey Hinton','Mark Zuckerberg','Lisa Su'} <= {x['name'] for x in p['people']}
-    assert '新智元' in editor_profile('producer')['visual']
-    assert '论文PPT' in editor_profile('producer2')['visual']
+    assert '真实实拍' in editor_profile('producer')['visual']
+    assert editor_profile('producer2')['direction']=='科技传播与热点新闻'
     assert all(automation_enabled(p) for p in ('douyin', 'kuaishou', 'xiaohongshu'))
 
 
@@ -109,8 +109,8 @@ def test_owner_pins_two_and_remaining_two_are_random_without_replacement(db):
 
 
 def test_daily_planning_rejects_paper_but_weekly_papers_are_manual(db):
-    run,items=batch(db);items[0].brief={'editor_id':'producer2'}
-    with pytest.raises(ValueError,match='每周独立'):
+    run,items=batch(db);items[0].brief={'editor_id':'producer2','editor_track':'paper_explainer'}
+    with pytest.raises(ValueError,match='论文专岗已停用'):
         assign_distribution(db,run.id,DAY)
     db.rollback()
     run=FactoryRun(id='weekly',active_slot=None,target_count=1,settings_snapshot={'distribution_policy':POLICY,'production_kind':'weekly_papers'})
@@ -210,10 +210,10 @@ def test_earlier_batch_keeps_one_release_without_using_new_production_quota(db, 
     assert (release.run_id, release.item_id) == (previous.id, carried.id)
 
 
-def test_ppt_stays_only_with_paper_editor():
+def test_ppt_requires_explicit_historical_document_not_an_editor_id():
     assets=[{'kind':'paper_page'}]*3
-    validate_track_assets('producer2',assets)
-    for owner in ['producer','producer3']:
+    validate_track_assets('producer2',assets,paper_document={'id':'historical-paper'})
+    for owner in ['producer','producer2','producer3']:
         with pytest.raises(ValueError,match='PPT'):validate_track_assets(owner,assets)
         with pytest.raises(ValueError,match='动态'):validate_track_picture_coverage(owner,{'dynamic_coverage':.2})
         validate_track_picture_coverage(owner,{'dynamic_coverage':.8})
@@ -257,3 +257,49 @@ def test_completed_new_policy_day_cannot_accidentally_start_another_six(db, monk
     monkeypatch.setattr(factory_service,'queue_available',lambda:True)
     with pytest.raises(ValueError,match='当天7条'):
         factory_service.start_run(db,target_count=6)
+
+
+def test_shared_science_day_assigns_second_editor_to_both_platforms_and_keeps_receipts(db):
+    from services.factory_release_plan import THREE_PLATFORM_PLAN
+    from services.factory_team import assign_editors, editor_quotas
+    run = FactoryRun(id='shared-science', active_slot=None, target_count=7, settings_snapshot={
+        'editorial_policy_version': 6, 'production_kind': 'daily', 'distribution_policy': POLICY,
+        'release_plan': THREE_PLATFORM_PLAN, 'platforms': ['douyin', 'kuaishou'],
+        'editor_quotas': editor_quotas(), 'timezone': 'Asia/Shanghai'})
+    db.add(run); db.flush()
+    owners = ['producer', 'producer2', 'producer3', 'producer', 'producer2', 'producer3', 'producer']
+    items = [FactoryItem(run_id=run.id, position=n, brief={'title':f'真实科技现场 {n}',
+        'category':'科技成果', 'editor_track':'technology_scenes', 'editor_id':owner}) for n,owner in enumerate(owners)]
+    db.add_all(items); db.flush()
+    assert assign_editors(db, run.id) == {'producer':3,'producer2':2,'producer3':2}
+    proposal = {i.id:'douyin' for i in items[:4]}
+    routes = assign_distribution(db, run.id, DAY, proposal=proposal)
+    assert Counter(route['platform'] for route in routes.values()) == {'douyin':4, 'kuaishou':3}
+    assert routes[items[1].id]['platform'] == 'douyin'
+    assert routes[items[4].id]['platform'] == 'kuaishou'
+    for i in items:
+        guard_publication(db, i, routes[i.id]['platform'], 'prepare', now=NOW)
+    receipt = FactoryPublication(item_id=items[1].id,platform='douyin',action='publish',
+                                status='submitted',created_at=NOW.replace(tzinfo=None),result={'evidence':{'item_id':'original-receipt'}})
+    db.add(receipt); db.commit()
+    assert assign_distribution(db, run.id, DAY) == routes
+    assert receipt.status == 'submitted' and receipt.result['evidence']['item_id']=='original-receipt'
+
+
+def test_effective_prompts_do_not_reintroduce_retired_paper_specialist():
+    from agents.registry import COMMON, INSTRUCTIONS, AGENT_MAP, DAILY_EDITOR_QUOTAS, WEEKLY_PAPER_QUOTA
+    from services.factory_editorial import STRATEGY
+    from services.factory_editorial_policy import uses_paper_layout
+    assert WEEKLY_PAPER_QUOTA == 0
+    assert "一篇AI论文讲明白" not in COMMON
+    assert "小影2对照真实论文" not in STRATEGY["video_structure"]
+    for role in ('director','researcher','writer',*OWNERS,'publisher'):
+        text = INSTRUCTIONS[role]
+        for old in ('沉稳男声','每周2条论文','小影2不参与日常','小影2零条','论文归小影2','真实论文归小影2'):
+            assert old not in text, (role, old)
+    for owner in OWNERS:
+        assert not uses_paper_layout({'editor_id':owner})
+        assert AGENT_MAP[owner]['daily_quota']==DAILY_EDITOR_QUOTAS[owner]
+        assert '科技传播' in AGENT_MAP[owner]['role']
+        assert '动态演示为主体' in INSTRUCTIONS[owner]
+    assert uses_paper_layout({'editor_id':'producer', 'paper_document': {'id':'archived'}})
