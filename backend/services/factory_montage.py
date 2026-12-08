@@ -25,6 +25,39 @@ from services.factory_media import (
 )
 
 
+PORTRAIT_LAYOUT_VERSION = 1
+PORTRAIT_VIDEO_TOP = 20
+PORTRAIT_VIDEO_HEIGHT = 1580
+PORTRAIT_CAPTION_BOTTOM = 1080
+
+
+def _uses_portrait_layout(asset: dict, shot: dict, style: str, resolution=None) -> bool:
+    """Use decoded source dimensions, never a caller's output canvas size.
+
+    validate_assets supplies source_resolution to subtitle/EDL rendering;
+    _render_shot independently probes the file at its rendering boundary.
+    ROI, paper and other presentation styles keep their existing layouts.
+    """
+    source = resolution if resolution is not None else asset.get('source_resolution', {})
+    return (style == 'science_editorial_safe_v3'
+            and asset.get('kind') == 'official_video'
+            and not shot.get('focus_region')
+            and source.get('passed') is True
+            and source.get('height', 0) > source.get('width', 0) > 0)
+
+
+def _apply_portrait_layout(plan: list[dict], assets: dict, style: str) -> list[dict]:
+    return [{**shot, 'layout': 'portrait_full_frame_safe',
+             'complete_source_frame_preserved': True,
+             'presentation_layout': {'version': PORTRAIT_LAYOUT_VERSION,
+                                     'video_box': [28, PORTRAIT_VIDEO_TOP, 1024, PORTRAIT_VIDEO_HEIGHT],
+                                     'caption_bottom': PORTRAIT_CAPTION_BOTTOM,
+                                     'credit_y': 1640, 'source_label_y': 1678,
+                                     'heading_y': 1720}}
+            if _uses_portrait_layout(assets[shot['asset_id']], shot, style) else shot
+            for shot in plan]
+
+
 def _seconds(value: str) -> float:
     hour, minute, second = value.strip().split(":")
     return int(hour) * 3600 + int(minute) * 60 + float(second)
@@ -499,6 +532,8 @@ def _render_shot(asset: dict, shot: dict, target: Path):
         if shot.get('presentation_style') in SAFE_STYLES:
             from services.factory_caption_layout import VIDEO_HEIGHT, VIDEO_TOP
             box_height, top = VIDEO_HEIGHT, VIDEO_TOP
+        if _uses_portrait_layout(asset, shot, style, resolution):
+            box_height, top = PORTRAIT_VIDEO_HEIGHT, PORTRAIT_VIDEO_TOP
         require_pixel_fit(resolution, region, 1024, box_height)
         finish = 'format=yuv420p[out]'
         background = '0x080b10'
@@ -735,10 +770,18 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
                  .replace('1,2,0,2,90,90,225,1', '1,3,1,2,80,200,540,1') for line in lines]
     if style in CYBERPUNK_STYLES:
         lines = [line.replace('&H00D1F0A0', '&H00F2E740') for line in lines]
+    portrait_shots = [(_uses_portrait_layout(assets[s['asset_id']], s, style), s) for s in plan]
+    has_portrait = any(portrait for portrait, _ in portrait_shots)
+    if has_portrait:
+        # A translucent text-sized box keeps narration readable above the
+        # source's lower captions without putting a panel over its top logo.
+        lines.insert(lines.index('[Events]') - 1,
+                     'Style: NarrationPortrait,Noto Sans CJK SC,52,&H00FFFFFF,&H000000FF,&H60000000,&H60000000,1,0,0,0,100,100,0,0,3,6,0,2,80,200,840,1')
 
     def add(layer, start, end, style, text):
         lines.append(f"Dialogue: {layer},{_ass_time(start)},{_ass_time(end)},{style},,0,0,0,,{text}")
 
+    rendered_cue_count = 0
     for cue in display_cues:
         clean = narration_display_text(cue["text"])
         if safe:
@@ -746,15 +789,35 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
             prefix = r'{\fs' + str(size) + '}'
         else:
             wrapped, prefix = _wrap(clean, _font(48, True), 880), ''
-        add(1, cue["start"], cue["end"], "Narration", prefix + r"\N".join(_ass_escape(s) for s in wrapped))
+        spans = [(cue['start'], cue['end'], False)]
+        if has_portrait:
+            spans = []
+            for portrait, shot in portrait_shots:
+                start = max(cue['start'], shot['timeline_start'])
+                end = min(cue['end'], shot['timeline_end'])
+                if end <= start:
+                    continue
+                if spans and spans[-1][2] == portrait and abs(spans[-1][1] - start) < 1e-6:
+                    spans[-1] = (spans[-1][0], end, portrait)
+                else:
+                    spans.append((start, end, portrait))
+        for start, end, portrait in spans:
+            # Keep the same words on screen across a cut; only their placement
+            # changes. Do not move the words' audio timing to the next shot.
+            position = r'{\an2\pos(480,' + str(PORTRAIT_CAPTION_BOTTOM) + ')}' if portrait else ''
+            add(1, start, end, 'NarrationPortrait' if portrait else 'Narration',
+                position + prefix + r"\N".join(_ass_escape(s) for s in wrapped))
+            rendered_cue_count += 1
     seen_scenes, annotation_intervals = set(), []
     for shot in plan:
         start, end = shot["timeline_start"], shot["timeline_end"]
         asset = assets[shot["asset_id"]]
         source = str(asset.get("credit") or asset.get("source_title") or asset["id"])
         source = source.removeprefix("画面来源：").replace("（官方演示）", "")
-        add(2, start, end, "Credit", r"{\pos(54,112)}" + _ass_escape(source[:50]))
-        add(2, start, end, "Credit", r"{\pos(54,155)\c&HCEF2A5&}" + _ass_escape(shot["display_label"]))
+        portrait = _uses_portrait_layout(asset, shot, style)
+        credit_y, label_y = (1640, 1678) if portrait else (112, 155)
+        add(2, start, end, "Credit", r'{\pos(54,' + str(credit_y) + ')}' + _ass_escape(source[:50]))
+        add(2, start, end, "Credit", r'{\pos(54,' + str(label_y) + r')\c&HCEF2A5&}' + _ass_escape(shot["display_label"]))
         if shot.get("focus_region") and not safe:
             pos = r"{\pos(54,1640)\fs24}" if content.get('presentation_style') == 'science_editorial_focus_v2' else r"{\pos(54,894)\fs24}"
             add(2, start, end, "Credit", pos + _ass_escape("局部放大 · " + str(shot["focus_region"].get("label", "动作细节"))))
@@ -766,6 +829,8 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
             position = r"{\pos(280,350)\fs32}" if shot["kind"] == "paper_page" else r"{\move(40,205,54,205,0,260)\fad(120,180)}"
             if safe:
                 position = r"{\pos(54,188)\fs24\fad(100,150)}"
+            if portrait:
+                position = r"{\pos(54,1720)\fs24\fad(100,150)}"
             add(3, start, until, "Accent", position + _ass_escape(heading[:23]))
     channel = str(content.get("channel_name") or "AI 科技观察")
     add(2, 0, plan[-1]["timeline_end"], "Credit", r"{\pos(54,1824)\fs24\alpha&H45&}" + _ass_escape(channel))
@@ -775,6 +840,10 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
         "subtitle_algorithm_version": SUBTITLE_ALGORITHM_VERSION,
         "subtitle_timing": SUBTITLE_TIMING_METHOD,
         "subtitle_original_cue_count": len(cues), "subtitle_display_cue_count": len(display_cues),
+        "subtitle_rendered_event_count": rendered_cue_count,
+        **({'portrait_layout_version': PORTRAIT_LAYOUT_VERSION,
+            'portrait_caption_bottom': PORTRAIT_CAPTION_BOTTOM,
+            'caption_position_changes_at_shot_boundaries': True} if has_portrait else {}),
         "subtitle_text_preserved": True, "subtitle_scene_boundaries_enforced": True,
         "subtitle_segmentation": "approved_sentence_and_clause_punctuation; incomplete_negation_prefix_join; separate_follow_prompt",
         **({'caption_safe_area_version': 1, 'caption_safe_area': caption_safety()} if safe else {}),
@@ -885,10 +954,15 @@ def render_tech_montage(item_id: str, content: dict, audio_path: Path, subtitle_
     if cropped_source:
         plan = [{**s, 'complete_source_frame_preserved': not bool(s.get('focus_region')),
                  'presentation_style': presentation_style} for s in plan]
+    sources = {a['id']: a for a in prepared}
+    plan = _apply_portrait_layout(plan, sources, presentation_style)
     quality['presentation_style'] = presentation_style
+    quality['portrait_layout_version'] = PORTRAIT_LAYOUT_VERSION
+    quality['portrait_full_frame_shots'] = sum(s.get('layout') == 'portrait_full_frame_safe' for s in plan)
     fingerprint = hashlib.sha256(json.dumps({"content": content, "audio_sha": _sha256(audio_path),
         "subtitles_sha": _sha256(subtitle_path), "assets": prepared, "exact_cut_plan": plan if shot_plan is not None else None,
         "renderer": "tech_montage_v8_source_pixels", "subtitle_algorithm_version": SUBTITLE_ALGORITHM_VERSION,
+        'portrait_layout_version': PORTRAIT_LAYOUT_VERSION,
         'presentation_style': presentation_style},
         ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     if (target / "media.json").exists():
