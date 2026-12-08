@@ -8,6 +8,14 @@ from services.factory_caption_layout import caption_safety, require_caption_safe
 from services.factory_montage import _montage_subtitles, _compact, read_subtitle_cues
 
 
+def test_caption_breaks_replace_pause_marks_without_damaging_needed_punctuation():
+    from services.factory_caption_layout import narration_display_text
+    text = '版本3.5更新，\n支持语音、图像；\n读《大国重器》。\n能起飞，不等于能作战'
+    assert narration_display_text(text) == '版本3.5更新\n支持语音、图像\n读《大国重器》\n能起飞，不等于能作战'
+    assert narration_display_text('他说“再等一等，”') == '他说“再等一等”'
+    assert narration_display_text('不是失败……') == '不是失败……'
+
+
 @pytest.mark.parametrize('style', ['cyberpunk_news', 'tech_montage'])
 def test_montage_restores_pause_marks_but_does_not_render_final_periods(tmp_path, style):
     # Montage reconstructs punctuation from the approved script, even when the

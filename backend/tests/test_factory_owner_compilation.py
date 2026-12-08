@@ -38,3 +38,15 @@ def test_short_or_unreviewed_work_cannot_claim_compilation_exception(tmp_path,mo
     if condition=='expired':order.status='completed'
     if condition=='short':monkeypatch.setattr(factory_media,'_probe',lambda path:{'format':{'duration':299}})
     assert not m.authorized_owner_compilation(db,item,'douyin','2026-12-07')
+
+
+def test_owner_can_approve_exact_shorter_compilation_but_not_changed_duration(tmp_path, monkeypatch):
+    db,item,order,_,_=setup(tmp_path,monkeypatch)
+    monkeypatch.setattr(factory_media,'_probe',lambda path:{'format':{'duration':202.066667}})
+    assert not m.authorized_owner_compilation(db,item,'douyin','2026-12-07')
+    order.evidence['owner_reviewed_duration_seconds']=202.066667
+    assert not m.authorized_owner_compilation(db,item,'douyin','2026-12-07')
+    item.review['owner_reviewed_duration_seconds']=202.066667
+    assert m.authorized_owner_compilation(db,item,'douyin','2026-12-07')
+    monkeypatch.setattr(factory_media,'_probe',lambda path:{'format':{'duration':205}})
+    assert not m.authorized_owner_compilation(db,item,'douyin','2026-12-07')

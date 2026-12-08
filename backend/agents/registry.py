@@ -179,7 +179,10 @@ for _storyboard_role in ('director', 'researcher', 'researcher3', 'writer', 'pro
     INSTRUCTIONS[_storyboard_role] += STORYBOARD_RULE
 EDIT_REVIEW_INSTRUCTION += STORYBOARD_RULE
 
-NARRATION_CAPTION_RULE = '\n口播字幕规则：按说话节奏和完整短语分行，显示时去掉句末句号，不把字幕排成作文。逗号按照真实停顿保留，顿号、小数点、版本号中的点、书名号和引号等必要符号保留，禁止一刀切删除标点。口播原稿保留正常标点用于配音停顿；仅在字幕显示层清理句末句号，不改原声、不改时间轴、不截断否定词和完整意思。引文、论文原文和原片已烧录字幕不得伪称已被重新排版。'
+NARRATION_CAPTION_RULE = '''
+口播与字幕共同参考用户认可的《航母，大国重器》中保留的央视军事原声与原字幕的配合：语气自然，重音明确，停顿落在完整意思之间，避免一字一顿。先按口语写稿，再依据实际配音的起落与停顿拆字幕；听到本句才出现本句，不能抢跑、滞后或提前露出下句。不能仅按字数或固定秒数机械切分，保留否定词、数字单位、专名和完整短语。
+字幕大部分不带标点，以换行、切换下一条字幕体现停顿。句末不加句号，已在分行或换条处体现的停顿不再补逗号、分号或冒号；同一条字幕内部确需停顿或消除歧义时才偶尔保留逗号。顿号、小数点、版本号中的点、书名号和引号等必要符号保留，禁止一刀切删除标点。配音原稿保留正常标点用于语气和停顿，仅在字幕显示层精简标点，不为了字幕样式改变配音。逐段听音对照字幕的出现、消失、分行与画面转场；自动字符插值不等于已经核实音字同步。原片已烧录字幕沿用原字幕，不伪称已重新排版；参考其表达节奏，不将原声冒充本号配音。
+'''
 for _caption_role in ('director', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'):
     INSTRUCTIONS[_caption_role] += NARRATION_CAPTION_RULE
 EDIT_REVIEW_INSTRUCTION += NARRATION_CAPTION_RULE

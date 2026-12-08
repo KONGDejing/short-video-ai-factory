@@ -7,12 +7,12 @@ import re
 
 
 def narration_display_text(text):
-    """Drop sentence-final periods only; keep pauses, lists and numeric dots.
+    """Let cue/line breaks carry pauses; keep necessary marks inside phrases.
 
     This is a display transform, never a rewrite of TTS input or cue timing.
     Closing quotes/book brackets stay in place; ellipses are not full stops.
     """
-    return re.sub(r'''(?:[。．]|(?<!\.)\.(?!\.))(?=[”’"'）)\]】》」』]*\s*$)''',
+    return re.sub(r'''(?:[。．，,；;：:]|(?<!\.)\.(?!\.))(?=[”’"'）)\]】》」』]*\s*$)''',
                   '', str(text or '').strip(), flags=re.MULTILINE)
 
 

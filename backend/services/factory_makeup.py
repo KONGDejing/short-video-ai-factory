@@ -23,9 +23,20 @@ def authorized_owner_compilation(db, item, platform, release_day):
         return False
     try:
         video, edl = Path(media['video_path']), Path(media['edl_path'])
-        return bool(file_sha256(video) == evidence['video_sha256'] == review['delivery_sha256']
-                    and file_sha256(edl) == evidence['edl_sha256']
-                    and float(_probe(video)['format']['duration']) >= 300)
+        duration = float(_probe(video)['format']['duration'])
+        # Older airshow orders require >=5 minutes. A later owner-reviewed
+        # compilation may explicitly approve a different, file-bound duration.
+        approved_duration = evidence.get('owner_reviewed_duration_seconds')
+        duration_ok = duration >= 300
+        if approved_duration is not None:
+            import math
+            duration_ok = (type(approved_duration) in (int, float)
+                           and math.isfinite(approved_duration) and approved_duration > 0
+                           and review.get('owner_reviewed_duration_seconds') == approved_duration
+                           and abs(duration - approved_duration) <= 0.1)
+        return bool(duration_ok
+                    and file_sha256(video) == evidence['video_sha256'] == review['delivery_sha256']
+                    and file_sha256(edl) == evidence['edl_sha256'])
     except (OSError, ValueError, TypeError, KeyError):
         return False
 
