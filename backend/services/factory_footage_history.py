@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import uuid
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
@@ -40,8 +41,22 @@ def _identity(url):
     if not isinstance(url, str) or not url.startswith(('https://', 'http://')):
         return ''
     u = urlsplit(url)
-    # Preserve content identifiers (e.g. YouTube v), discard expiring signatures.
-    query = [(k, v) for k, v in parse_qsl(u.query) if k.lower() in {'v', 'id', 'bvid', 'aid', 'vid'}]
+    if (u.netloc.lower() == 'content-static.cctvnews.cctv.com'
+            and u.path == '/snow-book/index.html'):
+        # This verified CCTV H5 route serves distinct stories by item_id.
+        # Only that identifier is meaningful here: tracking, signatures, and
+        # unrelated v/id parameters must not create a new footage identity.
+        values = [v for k, v in parse_qsl(u.query, keep_blank_values=True) if k == 'item_id']
+        if any(not re.fullmatch(r'[0-9]{1,32}', value) or int(value) == 0 for value in values):
+            raise ValueError('央视H5来源的item_id无效，无法核验素材历史')
+        identifiers = {str(int(value)) for value in values}
+        if len(identifiers) > 1:
+            raise ValueError('央视H5来源包含多个不同item_id，无法核验素材历史')
+        query = [('item_id', next(iter(identifiers)))] if identifiers else []
+    else:
+        # Preserve known content identifiers elsewhere; do not globally accept
+        # arbitrary item_id parameters as a way around source retirement.
+        query = [(k, v) for k, v in parse_qsl(u.query) if k.lower() in {'v', 'id', 'bvid', 'aid', 'vid'}]
     return urlunsplit(('https', u.netloc.lower(), u.path.rstrip('/'), urlencode(sorted(query)), ''))
 
 

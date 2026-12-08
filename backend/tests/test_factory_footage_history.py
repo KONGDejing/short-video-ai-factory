@@ -26,6 +26,49 @@ def test_transcode_same_origin_blocked_but_distinct_video_identifier_is_not():
     assert not h.identity_conflict({'sha256':'different','url':'https://example.org/video?v=two'},[record()])
 
 
+CCTV_H5 = 'https://content-static.cctvnews.cctv.com/snow-book/index.html'
+CCTV_CM100 = CCTV_H5 + '?item_id=17481678720692177118'
+CCTV_DOCU = CCTV_H5 + '?item_id=8368354395255713913'
+
+
+def test_distinct_cctv_h5_stories_are_not_the_same_origin_but_same_hash_is_retired():
+    old = record(url=CCTV_CM100)
+    assert h.identity_conflict({'sha256': 'different', 'source_url': CCTV_DOCU}, [old]) is None
+    assert h.identity_conflict({'sha256': 'a', 'source_url': CCTV_DOCU}, [old])['item_id'] == 'old'
+
+
+@pytest.mark.parametrize('suffix', [
+    '&utm_source=share&signature=changed#fragment',
+    '&id=unrelated&v=unrelated&bvid=unrelated',
+    '&item_id=17481678720692177118',
+])
+@pytest.mark.parametrize('field', ['url', 'source_url', 'reference_source_url'])
+def test_same_cctv_item_id_is_retired_despite_tracking_or_source_field(suffix, field):
+    assert h.identity_conflict({'sha256': 'transcoded', field: CCTV_CM100 + suffix}, [record(url=CCTV_CM100)])
+
+
+@pytest.mark.parametrize('url', [
+    'https://example.org/snow-book/index.html',
+    'https://content-static.cctvnews.cctv.com.invalid/snow-book/index.html',
+    'https://content-static.cctvnews.cctv.com/some-other-page.html',
+    'https://content-static.cctvnews.cctv.com/snow-book/index.html/extra',
+])
+def test_item_id_is_not_a_global_duplicate_bypass(url):
+    assert h._identity(url + '?item_id=123') == h._identity(url + '?item_id=456')
+
+
+@pytest.mark.parametrize('query', ['item_id=', 'item_id=not-a-content-id', 'item_id=0',
+                                    'item_id=123&item_id=456'])
+def test_invalid_or_conflicting_cctv_identifiers_fail_closed(query):
+    with pytest.raises(ValueError, match='item_id'):
+        h.identity_conflict({'sha256': 'transcoded', 'source_url': CCTV_H5 + '?' + query},
+                            [record(url=CCTV_CM100)])
+
+
+def test_cctv_numeric_identifier_encoding_does_not_create_an_alias():
+    assert h._identity(CCTV_H5 + '?item_id=000123') == h._identity(CCTV_H5 + '?item_id=%31%32%33')
+
+
 def test_sampled_similarity_detects_reencoding_and_central_crop():
     rng=np.random.default_rng(7)
     # Low-frequency distinctive picture survives typical codec noise.
@@ -96,6 +139,27 @@ def test_new_renderer_cannot_skip_edl_guard(db,tmp_path):
 def test_same_item_preparation_is_not_its_own_reuse_conflict(db,tmp_path):
     item=add(db,tmp_path,'current','prepared')
     assert h.require_fresh_publication(db,item,'douyin')['passed']
+
+
+def test_archived_raw_cctv_urls_remain_usable_after_db_and_media_cleanup(db, tmp_path):
+    from services.factory_history_archive import archive_history
+    old = add(db, tmp_path, 'old')
+    sha = old.media['visual_sources'][0]['sha256']
+    old.media = {**old.media, 'visual_sources': [{'id': 'clip', 'sha256': sha, 'source_url': CCTV_CM100}]}
+    db.commit()
+    archive_history(db)
+    db.query(FactoryPublication).delete()
+    db.query(FactoryItem).delete()
+    db.query(FactoryRun).delete()
+    db.commit()
+    for name in ('source.png', 'old-edl.json', 'old-sources.json'):
+        (tmp_path / name).unlink()
+    rows = h.history_records(db)
+    assert h.identity_conflict({'sha256': 'transcoded', 'source_url': CCTV_CM100 + '&tracking=new'}, rows)
+    assert h.identity_conflict({'sha256': 'different', 'source_url': CCTV_DOCU}, rows) is None
+    assert h.identity_conflict({'sha256': sha, 'source_url': CCTV_DOCU}, rows)
+    index, gaps = h.visual_history(rows)
+    assert index.entries and gaps == []  # Existing visual cache keys still work.
 
 
 def test_only_verified_crosspost_authorization_exempts_history(db,tmp_path,monkeypatch):
