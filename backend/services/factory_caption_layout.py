@@ -29,12 +29,36 @@ VIDEO_HEIGHT = 720
 ATTRIBUTION_Y = 1420
 
 
+def clean_wrapped_caption_rows(rows):
+    """A visual line break carries a pause; keep numeric and semantic marks.
+
+    Apply after measuring/wrapping: punctuation can land at a new line's
+    beginning even when the unwrapped cue was already cleaned. Only remove
+    soft pause marks at these boundaries, never a decimal point, list comma,
+    quotation mark or book-title bracket.
+    """
+    rows = list(rows)
+    pauses = ',，;；:：'
+    for index in range(1, len(rows)):
+        before, after = rows[index - 1], rows[index]
+        if before and after and before[-1] in pauses:
+            numeric = len(before) > 1 and before[-2].isdigit() and after[0].isdigit()
+            if not numeric:
+                before = before.rstrip(pauses)
+        if before and after and after[0] in pauses:
+            numeric = len(after) > 1 and before[-1].isdigit() and after[1].isdigit()
+            if not numeric:
+                after = after.lstrip(pauses)
+        rows[index - 1], rows[index] = before, after
+    return [row for row in rows if row]
+
+
 def safe_caption_lines(text):
     from services.factory_media import _font, _wrap
     for size in range(CAPTION_FONT, 35, -2):
         rows = _wrap(text, _font(size, True), CAPTION_RIGHT-CAPTION_LEFT)
         if len(rows) <= CAPTION_MAX_LINES:
-            return size, rows
+            return size, clean_wrapped_caption_rows(rows)
     raise ValueError('口播字幕无法完整放入三行安全区，请重分字幕时间段，不能截断文字或挤到底部')
 
 

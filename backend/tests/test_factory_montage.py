@@ -119,11 +119,11 @@ def test_actual_qoil_negative_qualification_and_follow_prompt_stay_complete(tmp_
     sources = {s["asset_id"]: {"id": s["asset_id"], "credit": "论文作者"} for s in plan}
     annotations = _montage_subtitles(cues, plan, sources, content, destination)
     quality = annotations["subtitle_quality"]
-    assert quality["subtitle_algorithm_version"] == 2
+    assert quality["subtitle_algorithm_version"] == 3
     assert "not_word_level_ASR" in quality["subtitle_timing"]
     assert "不是逐字ASR" in quality["subtitle_timing_limit"]
     assert annotations["annotation_intervals"] == [(s["timeline_start"], s["timeline_end"]) for s in plan]
-    assert "; SubtitleAlgorithmVersion: 2" in destination.read_text()
+    assert "; SubtitleAlgorithmVersion: 3" in destination.read_text()
     displayed = read_subtitle_cues(destination)
     assert "".join(_compact(c["text"]) for c in displayed) == _compact(content["script"])
     at_135 = "".join(c["text"] for c in displayed if c["start"] <= 135.5 < c["end"])

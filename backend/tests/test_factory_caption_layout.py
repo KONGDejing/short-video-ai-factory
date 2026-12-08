@@ -16,6 +16,22 @@ def test_caption_breaks_replace_pause_marks_without_damaging_needed_punctuation(
     assert narration_display_text('不是失败……') == '不是失败……'
 
 
+def test_wrapped_caption_boundaries_do_not_leave_hanging_pause_marks():
+    from services.factory_caption_layout import clean_wrapped_caption_rows
+    rows = ['这和“比特币已经被攻破”', '，中间还差着证据']
+    assert clean_wrapped_caption_rows(rows) == ['这和“比特币已经被攻破”', '中间还差着证据']
+    assert rows[1].startswith('，')  # Do not rewrite the source cue.
+    assert clean_wrapped_caption_rows(['马斯克说', '：暂时安全']) == ['马斯克说', '暂时安全']
+    assert clean_wrapped_caption_rows(['有正式进展，', '我们继续看']) == ['有正式进展', '我们继续看']
+
+
+def test_wrapped_caption_preserves_numbers_lists_titles_and_interior_pauses():
+    from services.factory_caption_layout import clean_wrapped_caption_rows
+    for rows in [['版本3.', '5'], ['08:', '30'], ['08', ':30'], ['1,', '000'],
+                 ['支持语音、', '图像'], ['《大国重器', '》'], ['能起飞，不等于能作战']]:
+        assert clean_wrapped_caption_rows(rows) == rows
+
+
 @pytest.mark.parametrize('style', ['cyberpunk_news', 'tech_montage'])
 def test_montage_restores_pause_marks_but_does_not_render_final_periods(tmp_path, style):
     # Montage reconstructs punctuation from the approved script, even when the

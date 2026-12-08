@@ -590,7 +590,7 @@ def _render_paper_shot(asset, shot, target):
           "-an", "-t", str(shot["duration"]), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "20", str(target)], timeout=240)
 
 
-SUBTITLE_ALGORITHM_VERSION = 2
+SUBTITLE_ALGORITHM_VERSION = 3
 SUBTITLE_TIMING_METHOD = "approved_script_punctuation_with_original_cue_character_interpolation_and_scene_clipping; not_word_level_ASR"
 
 
@@ -887,7 +887,8 @@ def render_tech_montage(item_id: str, content: dict, audio_path: Path, subtitle_
     quality['presentation_style'] = presentation_style
     fingerprint = hashlib.sha256(json.dumps({"content": content, "audio_sha": _sha256(audio_path),
         "subtitles_sha": _sha256(subtitle_path), "assets": prepared, "exact_cut_plan": plan if shot_plan is not None else None,
-        "renderer": "tech_montage_v8_source_pixels", 'presentation_style': presentation_style},
+        "renderer": "tech_montage_v8_source_pixels", "subtitle_algorithm_version": SUBTITLE_ALGORITHM_VERSION,
+        'presentation_style': presentation_style},
         ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     if (target / "media.json").exists():
         old = json.loads((target / "media.json").read_text())
