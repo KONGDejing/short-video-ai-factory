@@ -259,7 +259,10 @@ class Adapter(SubmissionWatch, BaseAdapter):
                 field = control.locator('input')
                 field.fill('')
                 field.fill(name)
-            option.wait_for(state='visible', timeout=15000)
+            try:
+                option.wait_for(state='visible', timeout=15000)
+            except BrowserTimeout:
+                raise ValueError('官方地点搜索未找到指定场馆；可能受当前可选城市限制，未选择其他地点或点击提交') from None
             if option.count() != 1:
                 raise ValueError('官方地点搜索结果不唯一，未点击提交')
             option_text = option.inner_text().strip()

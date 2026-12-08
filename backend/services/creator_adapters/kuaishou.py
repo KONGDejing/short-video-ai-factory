@@ -196,6 +196,78 @@ class Adapter(SubmissionWatch, BaseAdapter):
             has_text=re.compile(r'^\s*(?:作品)?(?:位置|地点|所在地|添加位置|添加地点)\s*[：:]?\s*$'))
         return any(label.is_visible() for label in labels.all())
 
+    def _location_fields(self):
+        """Observed official row: region cascader + dependent searchable POI."""
+        labels = self.page.locator('label:visible').filter(has_text=re.compile(r'^\s*添加地点\s*$'))
+        if labels.count() != 1:
+            raise ValueError('快手地点控件未识别，无法确认默认位置已清空，未点击提交')
+        address = urlsplit(self.page.url)
+        if (address.scheme != 'https' or address.hostname != self.portal_host
+                or address.path != '/article/publish/video'):
+            raise ValueError('当前不是快手官方发布表单，无法检查地点')
+        row = labels.locator('..')
+        region = row.locator('.ant-select.ant-cascader:visible')
+        detail = row.locator('.ant-select:not(.ant-cascader):visible')
+        if row.locator('.ant-select:visible').count() != 2 or region.count() != 1 or detail.count() != 1:
+            raise ValueError('快手地区和详细地址控件结构未识别，无法确认默认位置已清空')
+        return {'region': region, 'detail': detail}
+
+    @staticmethod
+    def _location_state(fields):
+        placeholders = {'region': '请选择所在地区', 'detail': '请输入视频详细地址，让同城老铁看见你'}
+        state = {}
+        for key, field in fields.items():
+            entry = field.locator('input[role=combobox]')
+            selected = field.locator('.ant-select-selection-item:visible')
+            placeholder = field.locator('.ant-select-selection-placeholder:visible')
+            if entry.count() != 1 or selected.count() > 1 or placeholder.count() > 1:
+                raise ValueError('快手地点选中状态无法核验，未点击提交')
+            value = entry.input_value().strip()
+            text = selected.inner_text().strip() if selected.count() else ''
+            if ((selected.count() and (not text or placeholder.count()))
+                    or (placeholder.count() and placeholder.inner_text().strip() != placeholders[key])
+                    or (not selected.count() and not placeholder.count() and not value)):
+                raise ValueError('快手地点占位或选中值无法核验，未点击提交')
+            state[key] = {'selected': text, 'search': value, 'disabled': entry.is_disabled(),
+                          'empty': not selected.count() and placeholder.count() == 1 and not value}
+        return state
+
+    @staticmethod
+    def _location_is_empty(state):
+        # In the observed form, clearing the region also disables the POI field.
+        return (state['region']['empty'] and not state['region']['disabled']
+                and state['detail']['empty'] and state['detail']['disabled'])
+
+    def _clear_location(self, fields):
+        changed = False
+        # Clear a selected POI before its parent region disables its control.
+        for key in ('detail', 'region'):
+            state = self._location_state(fields)[key]
+            if state['empty']:
+                continue
+            field = fields[key]
+            try:
+                if state['selected']:
+                    field.hover(timeout=3000)
+                    clear = field.locator('.ant-select-clear:visible')
+                    if clear.count() != 1 or state['disabled']:
+                        raise ValueError('快手默认作品位置无法清空，未点击提交')
+                    clear.click(timeout=5000)
+                elif state['search']:
+                    entry = field.locator('input[role=combobox]')
+                    if state['disabled'] or entry.get_attribute('readonly') is not None:
+                        raise ValueError('快手地点搜索内容无法清空，未点击提交')
+                    entry.fill('')
+                    entry.press('Escape')
+                changed = True
+            except BrowserTimeout:
+                raise ValueError('快手默认作品位置清空操作未完成，未点击提交') from None
+        for _ in range(20):
+            if self._location_is_empty(self._location_state(self._location_fields())):
+                return changed
+            self.page.wait_for_timeout(100)
+        raise ValueError('快手作品地点仍有默认值或联动状态未清空，未点击提交')
+
     def set_publication_location(self, payload):
         from services.factory_publication_location import requested_location
         requested = requested_location(payload)
@@ -203,7 +275,15 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if requested['mode'] != 'none':
             raise ValueError('快手PC发布页的指定地点功能尚未核验（unsupported），未上传或提交')
         if self._location_control_visible():
-            raise ValueError('快手出现未联调的地点控件，无法确认默认位置已清空，未点击提交')
+            changed = self._clear_location(self._location_fields())
+            self._verified_location = {
+                'status': 'not_set', 'requested_location': requested,
+                'item_id': payload.get('item_id'), 'selected_text': '',
+                'verification_method': 'official_editor_empty_region_and_poi',
+                'cleared_previous_value': changed, 'attendance_claim': False,
+                'message': '已核验地区与详细地址均未设置；不代表IP属地已改变',
+            }
+            return dict(self._verified_location)
         self._verified_location = {
             'status': 'unsupported', 'requested_location': requested,
             'item_id': payload.get('item_id'), 'selected_text': None,
@@ -222,7 +302,15 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if (not evidence or evidence.get('requested_location') != requested
                 or evidence.get('item_id') != prepared.get('item_id')):
             raise ValueError('本条快手作品地点检查未完成，未点击提交')
-        if self._location_control_visible():
+        if evidence.get('status') == 'not_set':
+            try:
+                unchanged = (self._location_control_visible()
+                             and self._location_is_empty(self._location_state(self._location_fields())))
+            except ValueError:
+                unchanged = False
+            if not unchanged:
+                raise ValueError('快手地点控件在准备后发生变化，未点击提交')
+        elif evidence.get('status') != 'unsupported' or self._location_control_visible():
             raise ValueError('快手地点控件在准备后发生变化，未点击提交')
 
     def prepare(self, payload):

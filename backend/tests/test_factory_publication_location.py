@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from services.factory_publication_location import (
     AIRSHOW_SOURCE, normalize_publication_location, resolve_publication_location,
@@ -108,6 +109,16 @@ def test_ambiguous_poi_search_cannot_select_first_result():
     option.click.assert_not_called()
 
 
+def test_unavailable_venue_reports_location_failure_without_wrong_poi_click():
+    client, _, _, option = douyin_editor()
+    option.count.return_value = 0
+    option.wait_for.side_effect = BrowserTimeout('no matching official venue')
+    with pytest.raises(ValueError, match='当前可选城市限制'):
+        client.set_publication_location({'item_id': 'airshow', 'publication_location': place()})
+    option.click.assert_not_called()
+    assert client._verified_location is None
+
+
 def test_kuaishou_named_place_is_unsupported_before_any_upload():
     client = object.__new__(Kuaishou)
     client.page = Mock()
@@ -118,6 +129,7 @@ def test_kuaishou_named_place_is_unsupported_before_any_upload():
 
 def test_kuaishou_no_control_does_not_claim_success_or_changed_ip():
     client = object.__new__(Kuaishou)
+    client.page = Mock()
     client._location_control_visible = Mock(return_value=False)
     payload = {'item_id': 'a', 'publication_location': {'mode': 'none'}}
     result = client.set_publication_location(payload)
