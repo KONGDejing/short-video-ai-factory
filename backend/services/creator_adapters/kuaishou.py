@@ -217,19 +217,32 @@ class Adapter(SubmissionWatch, BaseAdapter):
         placeholders = {'region': '请选择所在地区', 'detail': '请输入视频详细地址，让同城老铁看见你'}
         state = {}
         for key, field in fields.items():
-            entry = field.locator('input[role=combobox]')
-            selected = field.locator('.ant-select-selection-item:visible')
-            placeholder = field.locator('.ant-select-selection-placeholder:visible')
-            if entry.count() != 1 or selected.count() > 1 or placeholder.count() > 1:
+            # React can replace the controls after a clear click. Read each
+            # field atomically rather than mixing counts/text across renders.
+            # Hidden selected nodes also count as evidence of a retained value.
+            snapshot = field.evaluate("""e => {
+                const visible = n => n.getClientRects().length > 0
+                    && getComputedStyle(n).visibility !== 'hidden';
+                return {
+                    inputs: Array.from(e.querySelectorAll('input[role=combobox]'))
+                        .map(n => ({value: n.value, disabled: n.disabled})),
+                    selected: Array.from(e.querySelectorAll('.ant-select-selection-item'))
+                        .map(n => n.textContent.trim()),
+                    placeholders: Array.from(e.querySelectorAll('.ant-select-selection-placeholder'))
+                        .filter(visible).map(n => n.textContent.trim())
+                };
+            }""")
+            inputs, selected, placeholder = (snapshot['inputs'], snapshot['selected'], snapshot['placeholders'])
+            if len(inputs) != 1 or len(selected) > 1 or len(placeholder) > 1:
                 raise ValueError('快手地点选中状态无法核验，未点击提交')
-            value = entry.input_value().strip()
-            text = selected.inner_text().strip() if selected.count() else ''
-            if ((selected.count() and (not text or placeholder.count()))
-                    or (placeholder.count() and placeholder.inner_text().strip() != placeholders[key])
-                    or (not selected.count() and not placeholder.count() and not value)):
+            value = inputs[0]['value'].strip()
+            text = selected[0] if selected else ''
+            if ((selected and (not text or placeholder))
+                    or (placeholder and placeholder[0] != placeholders[key])
+                    or (not selected and not placeholder and not value)):
                 raise ValueError('快手地点占位或选中值无法核验，未点击提交')
-            state[key] = {'selected': text, 'search': value, 'disabled': entry.is_disabled(),
-                          'empty': not selected.count() and placeholder.count() == 1 and not value}
+            state[key] = {'selected': text, 'search': value, 'disabled': inputs[0]['disabled'],
+                          'empty': not selected and len(placeholder) == 1 and not value}
         return state
 
     @staticmethod

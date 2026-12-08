@@ -119,6 +119,8 @@ def test_waits_for_real_clear_state_transition(client):
     'document.querySelector("[data-field=detail] input").disabled=false',
     'document.getElementById("location-row").remove()',
     'document.querySelector(".ant-select-selection-placeholder").textContent="未知占位"',
+    '''document.querySelector('[data-field=region] .ant-select-selector').insertAdjacentHTML(
+        'beforeend','<span class="ant-select-selection-item" hidden>隐藏残留地区</span>')''',
 ])
 def test_prepublication_recheck_rejects_changed_or_missing_controls(client, mutation):
     client.set_publication_location(PAYLOAD)
