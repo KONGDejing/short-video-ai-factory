@@ -9,6 +9,21 @@ from services import factory_research as research
 
 
 class ResearchTests(unittest.TestCase):
+    def test_information_protection_lead_does_not_require_airshow_keyword(self):
+        url = 'https://military.cctv.com/2026/12/08/ARTIrecording.shtml'
+        rows = [
+            {'title': '纸巾盒居然是防录音干扰器', 'url': url, 'dateTime': '2026-12-08 09:00'},
+            {'title': '防录音设备旧报道', 'url': url + '?old', 'dateTime': '2024-12-08 09:00'},
+            {'title': '保密设备', 'url': url + '?undated'},
+            {'title': '信息防护新产品', 'url': 'https://example.com/ad', 'dateTime': '2026-12-08 09:00'},
+        ]
+        with patch.object(research, '_fetch_url', return_value=(json.dumps({'rollData': rows}), url)):
+            found, warning = research._load_equipment_leads(datetime(2026, 12, 8, 2, tzinfo=timezone.utc))
+        self.assertIsNone(warning)
+        self.assertEqual([row['url'] for row in found], [url])
+        self.assertFalse(found[0]['airshow_lead'])
+        self.assertIn('尚未核验或下载', found[0]['evidence_scope'])
+
     def test_airshow_description_discovers_headlines_without_generic_equipment_words(self):
         url = 'https://military.cctv.com/2026/12/07/ARTIshow.shtml'
         rows = [{'title': '地面“炸弹卡车”来了', 'description': '中国航展现场公开展示',

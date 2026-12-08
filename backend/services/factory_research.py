@@ -346,7 +346,10 @@ def _load_equipment_leads(now):
                 continue
             title = row.get('title', '')
             description = row.get('description', '')
-            if not isinstance(title, str) or not re.search(r'机器人|机器狼|机器狗|无人装备|无人机|无人船|无人艇|航展', title + ' ' + (description if isinstance(description, str) else '')):
+            if not isinstance(title, str) or not re.search(
+                r'机器人|机器狼|机器狗|无人装备|无人机|无人船|无人艇|航展|防录音|反窃听|信息防护|保密设备|国防科技',
+                title + ' ' + (description if isinstance(description, str) else ''),
+            ):
                 continue
             try:
                 url = _validated_url(row.get('url', ''))
