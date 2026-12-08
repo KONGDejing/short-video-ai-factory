@@ -159,7 +159,7 @@ def sync_work_orders(db, state, analytics, now):
         FactoryPublication.item_id.in_([i.id for i in ready]),
         FactoryPublication.action == 'publish').all() if ready else []
     delivered = sum(_handoff_complete(i, delivery_jobs) for i in ready)
-    connected = sum(p["status"] == "connected" for p in analytics["platforms"])
+    connected = sum(p.get("status") == "connected" for p in analytics["platforms"])
     specs = [
         ("researcher", "05:00", "选题与素材清单", f"至少{target}份有正文与出处的资料；优先有实拍的机器人、新装备、航天、无人驾驶与展会新闻。交接实际原片宽高、日期及动作时间码，动态原片短边至少1080像素；论文单列每周任务", min(sum(bool(s.get("url") and s.get("text")) for r in runs for s in r.sources), sum(len(r.plan.get("candidates", [])) for r in runs)), target),
         ("researcher3", "05:15", "给小影3交接海外人物及公司事件素材", "每条交接保留原文逐字证据、事件日期、画面需求；实际下载另记，不以线索数量冒充素材", sum(bool(i.brief.get("research_packet")) for i in items if i.run_id in current_run_ids and editor_id(i) == "producer3"), quotas["producer3"]),
