@@ -1,6 +1,7 @@
 """Deterministic checks for factual provenance and bounded source fetching."""
 import unittest
 import json
+import hashlib
 from datetime import datetime, timezone
 from unittest.mock import patch
 import httpx
@@ -9,6 +10,36 @@ from services import factory_research as research
 
 
 class ResearchTests(unittest.TestCase):
+    def test_carrier_and_aircraft_leads_do_not_require_robot_or_airshow_words(self):
+        titles = ['航母舰载机完成新一轮试验', '国产飞机首次公开展示', '歼35A开展飞行训练']
+        rows = [{'title': title, 'url': f'https://military.cctv.com/2026/12/08/equipment-{i}.shtml',
+                 'dateTime': '2026-12-08 09:00'} for i, title in enumerate(titles)]
+        with patch.object(research, '_fetch_url', return_value=(json.dumps({'rollData': rows}), 'unused')):
+            found, warning = research._load_equipment_leads(datetime(2026, 12, 8, 2, tzinfo=timezone.utc))
+        self.assertIsNone(warning)
+        self.assertEqual([row['title'] for row in found], titles)
+        self.assertTrue(all('尚未核验或下载' in row['evidence_scope'] for row in found))
+
+    def test_equipment_priority_preserves_budget_and_excludes_covered_sources(self):
+        def record(name, **kw):
+            return {'title': name, 'url': 'https://military.cctv.com/' + name,
+                    'kind': 'news', 'published_at': '2026-12-08T01:00:00Z', **kw}
+        covered = record('已报道航母', equipment_lead=True)
+        fresh = [record(name, equipment_lead=True) for name in ['新舰艇', '新飞机', '新无人系统']]
+        company = record('NVIDIA Announces Acquisition')
+        papers = [record('New paper', kind='paper')]
+        with (patch.object(research, '_load_equipment_leads', return_value=([covered, *fresh], None)),
+              patch.object(research, '_load_feed', return_value=([company], None)),
+              patch.object(research, '_load_daily_papers', return_value=(papers, None)),
+              patch.object(research, '_fetch_url', side_effect=RuntimeError('unused index')),
+              patch.object(research, '_load_source', side_effect=lambda row: ({**row, 'id': row['url']}, None))):
+            result = research.collect_sources(6, covered_sources=[hashlib.sha256(covered['url'].encode()).hexdigest()[:20]])
+        self.assertEqual(len(result['sources']), 6)
+        self.assertEqual([row['url'] for row in result['sources'][:3]], [row['url'] for row in fresh])
+        self.assertEqual(result['sources'][3]['url'], company['url'])
+        self.assertNotIn(covered['url'], [row['url'] for row in result['sources']])
+        self.assertNotIn('paper', [row['kind'] for row in result['sources']])
+
     def test_information_protection_lead_does_not_require_airshow_keyword(self):
         url = 'https://military.cctv.com/2026/12/08/ARTIrecording.shtml'
         rows = [

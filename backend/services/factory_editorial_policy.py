@@ -38,11 +38,11 @@ def is_space_story(record):
 
 def people_context():
     data = _policy()
-    return {'overseas_priority': True, 'overseas_count': 40, 'domestic_count': 10,
+    return {'overseas_priority': False, 'overseas_count': 40, 'domestic_count': 10,
             'people': [{k: p[k] for k in ('name', 'background', 'watch_topics', 'source_url')} for p in data['people']],
             'overseas_companies': data['overseas_core_companies'] + data['overseas_supplementary_companies'],
             'domestic_company_allowlist': data['domestic_company_allowlist'],
-            'scope': '国内公司/人物新闻只限指定七家；名单是检索线索，不是今日事件或现任职务的证据。'}
+            'scope': '名单保留为人物检索线索，不代表海外选题优先。中国国防科技、航空航天与国产装备为主线，相关研发单位、装备和工程新闻不受国内AI公司名单限制；国外新闻须有国内关联，用户明确指定的事件保留。名单不是今日事件或现任职务的证据。'}
 
 
 def matching_people(source):

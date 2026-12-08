@@ -347,7 +347,7 @@ def _load_equipment_leads(now):
             title = row.get('title', '')
             description = row.get('description', '')
             if not isinstance(title, str) or not re.search(
-                r'机器人|机器狼|机器狗|无人装备|无人机|无人船|无人艇|航展|防录音|反窃听|信息防护|保密设备|国防科技',
+                r'机器人|机器狼|机器狗|无人装备|无人机|无人船|无人艇|航展|航母|舰艇|舰载机|战斗机|飞机|歼[零一二三四五六七八九十\d-]+|航空航天|防录音|反窃听|信息防护|保密设备|国防科技',
                 title + ' ' + (description if isinstance(description, str) else ''),
             ):
                 continue
@@ -364,7 +364,7 @@ def _load_equipment_leads(now):
                           'equipment_lead': True,
                           'airshow_lead': '航展' in title or '航展' in str(description),
                           'evidence_scope': '央视公开装备报道；按原文区分试验、展会演示与正式应用，尚未核验或下载对应视频'}
-        return sorted(found.values(), key=lambda row: row['published_at'], reverse=True)[:4], None
+        return sorted(found.values(), key=lambda row: row['published_at'], reverse=True)[:8], None
     except Exception as exc:
         return [], f'央视装备与机器人新闻索引暂不可用（{type(exc).__name__}）；不虚报取得原片'
 
@@ -459,6 +459,8 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
     seen: set[str] = set()
     recent: list[dict] = []
     for record in sorted(candidates, key=lambda row: row["published_at"], reverse=True):
+        if hashlib.sha256(record['url'].encode()).hexdigest()[:20] in covered_sources:
+            continue
         if record["url"] not in seen:
             seen.add(record["url"])
             recent.append(record)
@@ -483,14 +485,18 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
             if pools[index]:
                 visual_rows.append(pools[index].pop(0))
     discovery_slots = content_slots - visual_count
-    paper_count = min(len(papers), max(0, discovery_slots // 2))
     # Search model evolution actively each day, even when robot news is newer.
     recent.sort(key=lambda row: (not is_major_event(row), not bool(model_pattern.search(row.get("title", "")))))
     selected = []
-    if hot_topics and discovery_slots:
+    # Owner's current focus: fresh equipment footage gets the first discovery
+    # slots. These are leads; the editor still verifies country and new facts.
+    selected.extend([row for row in recent if row.get('equipment_lead')
+                     and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources]
+                    [:min(3, discovery_slots)])
+    if hot_topics and len(selected) < discovery_slots:
         from services.factory_douyin_topics import match_topic
         matches = [(topic['rank'], row) for row in recent
-                   if hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources
+                   if row not in selected and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources
                    and (topic := match_topic(hot_topics, [row.get('title')]))]
         if matches:
             selected.append(min(matches, key=lambda match: match[0])[1])
@@ -504,14 +510,12 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
                        and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources]
         fresh_space.sort(key=lambda row: row['published_at'], reverse=True)
         selected.extend(fresh_space[:min(2, discovery_slots - len(selected))])
-    # Keep a verified equipment lead in the existing budget when available.
-    selected.extend([row for row in recent if row.get('equipment_lead') and row not in selected
-                     and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources]
-                    [:min(1, discovery_slots - len(selected))])
-    selected.extend(papers[:min(paper_count, discovery_slots - len(selected))])
-    selected.extend(r for r in recent if r["url"] not in {p["url"] for p in selected})
+    # Papers may supply background after news; they no longer reserve half of
+    # discovery capacity now that all three editors make accessible news.
+    selected.extend(r for r in recent if r['kind'] == 'news'
+                    and r["url"] not in {p["url"] for p in selected})
     selected = selected[:discovery_slots]
-    selected.extend(p for p in papers[paper_count:] if len(selected) < discovery_slots
+    selected.extend(p for p in papers if len(selected) < discovery_slots
                     and p["url"] not in {r["url"] for r in selected})
     selected.extend({"title": title, "url": url, "kind": "reference_index", "published_at": None,
                      "evidence_scope": "监测索引，仅用作线索；缺少原始公告或活动原文时不得据此写具体新规或当天现场"}

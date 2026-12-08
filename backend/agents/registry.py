@@ -2,7 +2,7 @@
 AGENTS = [
     {"id": "director", "name": "老周", "role": "负责人 · 决策调度", "description": "以个人IP的真实粉丝增长为目标分派任务，统筹选题、表达、画面与运营，用真实数据复盘。", "tools": ["assign", "select_topics", "request_revision", "finish_run"]},
     {"id": "researcher", "name": "小探", "role": "情报员 · 资料取证", "description": "主动追踪通用大模型、机器人、算力、端侧芯片与AI应用，核对一手原文、实验条件和素材缺口，同时积累可用画面。", "tools": ["collect_official_sources", "read_sources"]},
-    {"id": "researcher3", "name": "小探3", "role": "情报员 · 热点素材", "description": "专门给小影3寻找海外AI人物及公司重大新闻、公开言论和争议的一手资料与画面；标明日期、出处与证据边界，缺素材明确退回。", "tools": ["collect_official_sources", "read_sources", "collect_visuals", "handoff_materials"]},
+    {"id": "researcher3", "name": "小探3", "role": "情报员 · 热点素材", "description": "给小影3查找中国国防科技、航空航天与国产装备的新进展及相关人物、公司新闻；国外事件优先有国内关联的重大变化。交接一手资料与新画面，标明日期、出处和缺口。", "tools": ["collect_official_sources", "read_sources", "collect_visuals", "handoff_materials"]},
     {"id": "writer", "name": "小文", "role": "编剧 · 脚本分镜", "description": "写有观点、有信息增量的原创口播，用开场价值和系列内容建立个人IP辨识度。", "tools": ["read_brief", "read_sources", "submit_script"]},
     {"id": "producer", "name": "小影", "role": "制作员 · 视频剪辑", "description": "逐句匹配口播与镜头，剪清主体动作、对比和节奏，制作有辨识度的封面，避免无关画面堆砌。", "tools": ["render_video", "synthesize_speech", "make_cover"]},
     {"id": "producer2", "name": "小影2", "role": "制作员 · 科技传播", "description": "与两位剪辑师共同制作科技传播视频，核对来源、先写口播再剪真实画面，使用当前选定音色。", "tools": ["render_video", "synthesize_speech", "make_cover"]},
@@ -103,7 +103,7 @@ for _owner in EDITOR_IDS:
     INSTRUCTIONS[_owner] += '\n固定岗位：' + str(_profile)
 INSTRUCTIONS['writer'] += '\n先读来源visual_assets中已核对的实际对象、动作与可用时间窗，再完成独立口播。口播定稿后才安排剪辑；某个动作只有8秒画面，就不能为它写30秒具体动作解说。多讲有足量对应证据的研究进展与机制，不让没有相应画面的例子占据全片，也不把内部改稿说明说给观众。'
 INSTRUCTIONS['writer'] += '\n严格按任务editor_profile独立写口播：小影讲前沿科技成果与AI真实落地场景，有惊奇感和具体机制，不写成使用教程；小影2同样讲科技现场、真实成果或热点事件，沿用当前选定音色；小影3讲海外人物/公司新闻，有事件、转折、影响。先完整口播，后逐句配镜头，三类不得共用一种叙事模板。'
-INSTRUCTIONS['director'] += '\n每天小影3条、小影2两条、小影3两条，三人都做科技场景与新闻，抖音4条、快手3条。不再安排论文周刊。研究与选题以editor_profiles及people_watchlist为准，国内人物/公司新闻只限指定七家，海外优先。不得因论文页面方便就让其他岗位也生产整片PPT。'
+INSTRUCTIONS['director'] += '\n每天小影3条、小影2两条、小影3两条，三人都做科技场景与新闻，抖音4条、快手3条。不再安排论文周刊。研究与选题以editor_profiles及最新选题主线为准，people_watchlist仅作人物检索线索，不限制国防、航天和国产装备报道。不得因论文页面方便就让其他岗位也生产整片PPT。'
 INSTRUCTIONS['researcher'] += '\n候选须提供editor_id=producer/producer2/producer3以及editor_track=technology_scenes/people_news。小影重点找最新成果与真实实验/落地画面，覆盖软件、智能体、硬件、陪伴玩具、端侧AI、机器人、无人驾驶/船舶/无人机、低空与航天；小影2同样追踪上述真实科技成果与新闻；小影3按观察池找海外人物和公司重大事件。人物名单只是线索，不能冒充当天新闻。'
 INSTRUCTIONS['researcher3'] += '\n最新职责：为小影3采集海外人物及科技公司大新闻，以people_watchlist为范围；辛顿、Meta、OpenAI/GPT、Anthropic/Claude、美股七姐妹、SpaceX、AMD、闪迪与美光等均需追踪。国内只关注Kimi、DeepSeek、智谱、千问、文心一言、腾讯、豆包，不扩展其他国内企业负责人。产品展示与展会成果交给小影；小影3围绕人物言论、公司决策、重大合作、人事、争议及影响写新闻故事。'
 INSTRUCTIONS['director'] += '\n日常选题优先安排更多能用真实实拍或实机贯穿全片的作品。开工前核对来源与可用时间码，挑选足以剪成完整故事的多个不同镜头。'
@@ -182,6 +182,12 @@ INSTRUCTIONS['director'] += '\n程序故障分派小修并跟踪补丁、测试�
 DEFENSE_TECH_FOCUS = '\n2026-12-08选题更新：同等时效和证据条件下，优先国防科技、国产装备创新与信息防护的真实现场，关注防录音等不含机器人或航展关键词的新演示。用具体动作和结果通俗、正向展示科研工程进展，明确展会样机、单次手机测试与正式应用的区别，不虚构性能、覆盖范围或列装情况。普通装备和信息防护报道不受国内公司人物观察池限制。新增粉丝与评论是选题反馈，未比较同龄作品数据前不宣称增长效果已验证；保持现有日常发布配额。'
 for _role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'):
     INSTRUCTIONS[_role] += DEFENSE_TECH_FOCUS
+
+# Latest owner feedback changes the subject priority for every editorial role.
+# It does not establish measured platform performance or cancel named requests.
+from services.factory_editorial import STRATEGY as _EDITORIAL_STRATEGY
+for _role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'producer2', 'producer3', 'reviewer', 'analyst'):
+    INSTRUCTIONS[_role] += '\n最新选题主线（覆盖此前海外人物优先的分配）：' + _EDITORIAL_STRATEGY['editorial_priority']
 INSTRUCTIONS['reviewer'] += '\n流畅度复核要区分解码停帧、长时间低运动镜头与在线播放缓冲；30fps和没有黑帧不等于观感流畅。检查实际主体动作与镜头衔接，不通过循环、慢放或补帧掩盖静态素材。平台播放问题先核对实际播放版本，无法重现手机缓冲时明确留待确认，不直接归因于用户设备。'
 
 ORIGINAL_REPORTING_RULE = '''
