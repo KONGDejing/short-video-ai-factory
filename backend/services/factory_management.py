@@ -161,7 +161,7 @@ def sync_work_orders(db, state, analytics, now):
     delivered = sum(_handoff_complete(i, delivery_jobs) for i in ready)
     connected = sum(p.get("status") == "connected" for p in analytics["platforms"])
     specs = [
-        ("researcher", "05:00", "选题与素材清单", f"至少{target}份有正文与出处的资料；优先有实拍的机器人、新装备、航天、无人驾驶与展会新闻。交接实际原片宽高、日期及动作时间码，动态原片短边至少1080像素；按三位剪辑师的科技传播任务交接", min(sum(bool(s.get("url") and s.get("text")) for r in runs for s in r.sources), sum(len(r.plan.get("candidates", [])) for r in runs)), target),
+        ("researcher", "05:00", "选题与素材清单", f"至少{target}份有正文与出处的资料；优先中国国防科技、航空航天与国产装备的新进展，交付航母舰艇、飞机、无人系统等未用过的真实画面；国外新闻说明国内关联。交接实际原片宽高、日期及动作时间码，动态原片短边至少1080像素；按三位剪辑师的科技传播任务交接", min(sum(bool(s.get("url") and s.get("text")) for r in runs for s in r.sources), sum(len(r.plan.get("candidates", [])) for r in runs)), target),
         ("researcher3", "05:15", "给小影3交接海外人物及公司事件素材", "每条交接保留原文逐字证据、事件日期、画面需求；实际下载另记，不以线索数量冒充素材", sum(bool(i.brief.get("research_packet")) for i in items if i.run_id in current_run_ids and editor_id(i) == "producer3"), quotas["producer3"]),
         ("writer", "05:30", "完成约150秒口播脚本", "每条脚本独立审核通过，开头承诺与自然关注提醒进入正文", len(approved), target),
         ("reviewer", "05:50", "核验事实、分镜与成片技术结果", "脚本审核与素材描述审核通过，成片技术检查有记录；逐帧语义抽检另列待验收", sum(i.review.get("approved") is True and i.content.get("editorial_review", {}).get("approved") is True and bool(i.media.get("quality")) for i in ready), target),
