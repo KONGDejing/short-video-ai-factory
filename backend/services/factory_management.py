@@ -155,7 +155,10 @@ def sync_work_orders(db, state, analytics, now):
     items = [i for i in items if next((r.settings_snapshot.get('production_kind','daily') for r in runs if r.id == i.run_id), 'daily') == 'daily']
     approved = [i for i in items if i.run_id in current_run_ids and i.review.get("approved") is True and i.content]
     ready = [i for i in items if i.status == "completed" and 135 <= float(i.media.get("duration", 0)) <= 165]
-    delivered = sum(_handoff_complete(i) for i in ready)
+    delivery_jobs = db.query(FactoryPublication).filter(
+        FactoryPublication.item_id.in_([i.id for i in ready]),
+        FactoryPublication.action == 'publish').all() if ready else []
+    delivered = sum(_handoff_complete(i, delivery_jobs) for i in ready)
     connected = sum(p["status"] == "connected" for p in analytics["platforms"])
     specs = [
         ("researcher", "05:00", "选题与素材清单", f"至少{target}份有正文与出处的资料；优先有实拍的机器人、新装备、航天、无人驾驶与展会新闻。交接实际原片宽高、日期及动作时间码，动态原片短边至少1080像素；论文单列每周任务", min(sum(bool(s.get("url") and s.get("text")) for r in runs for s in r.sources), sum(len(r.plan.get("candidates", [])) for r in runs)), target),
@@ -302,10 +305,27 @@ def _score(name, weight, value, basis, denominator=None):
             "basis": basis, "sample_count": denominator}
 
 
-def _handoff_complete(item):
-    """Score tangible local deliveries; never treat an archive as a receipt."""
+def _handoff_complete(item, jobs=()):
+    """Accept official receipts for automated routes, local packages for manual ones."""
     from services.factory_schedule import _manual_package_ready
+    from services.factory_media_cleanup import _receipt
+    # Cleaning accepted media must not erase delivery credit; a receipt must
+    # never turn an unfinished, unreviewed or technically failed work into one.
+    if (item.status != 'completed' or (item.review or {}).get('approved') is not True
+            or ((item.media or {}).get('quality') or {}).get('passed') is not True
+            or (item.media or {}).get('publication_hold')):
+        return False
     route = item.brief.get("distribution") or {}
+    platform = route.get('platform')
+    mode = route.get('delivery_mode')
+    if mode is None:
+        mode = 'automated' if platform in PLATFORM_LIMITS else 'manual'
+    if mode == 'automated':
+        return bool(platform in PLATFORM_LIMITS and any(
+            job.item_id == item.id and job.platform == platform and _receipt(job, item)
+            for job in jobs))
+    if mode != 'manual':
+        return False
     packages = item.packages or []
     if route.get('policy') in {POLICY, 'douyin-three-tracks-v2'}:
         from pathlib import Path
@@ -321,7 +341,10 @@ def scorecards(db, analytics):
     items = db.query(FactoryItem).filter(FactoryItem.created_at >= cutoff).all()
     written = [i for i in items if i.content and i.review.get("score") is not None]
     complete = [i for i in items if i.status == "completed"]
-    jobs = db.query(FactoryPublication).filter(FactoryPublication.created_at >= cutoff, FactoryPublication.action == "publish").all()
+    # Receipt age is not delivery age: carried works retain their original evidence.
+    jobs = db.query(FactoryPublication).filter(
+        FactoryPublication.item_id.in_([i.id for i in complete]),
+        FactoryPublication.action == "publish").all() if complete else []
     runs = {r.id: r for r in db.query(FactoryRun).filter(FactoryRun.created_at >= cutoff)}
     sources = {s["url"]: s for r in runs.values() for s in r.sources if s.get("url")}
     following = [i for i in items if i.content and runs.get(i.run_id) and runs[i.run_id].settings_snapshot.get("engagement_required")]
@@ -356,7 +379,7 @@ def scorecards(db, analytics):
                      _score("素材描述对齐审核", 25, ratio(sum(i.content.get("editorial_review", {}).get("approved") is True for i in complete), len(complete)), "只代表口播与已核对素材描述的审核", len(complete)),
                      pending("成片逐帧语义与听感抽检", 30), pending("平台观看体验", 20)],
         "reviewer": [pending("事实抽检准确率", 40), pending("漏检与误拒复核", 30), pending("返工后质量改善", 30)],
-        "publisher": [_score("完整人工交付率", 40, ratio(sum(_handoff_complete(i) for i in complete), len(complete)), "核对完整文案和实际素材包；用户是否发布不计为员工交付结果", len(complete)),
+        "publisher": [_score("完整交付验收率", 40, ratio(sum(_handoff_complete(i, jobs) for i in complete), len(complete)), "自动平台核对本作品本目标平台有效官方提交回执；人工模式核对完整文案和实际素材包，提交不等于公开发布", len(complete)),
                       pending("按时交付", 25), pending("互动模板质量", 20), pending("问题闭环", 15)],
         "analyst": [_score("平台数据覆盖", 40, len(connected) / 4, "四个平台中实际取得当前数据的平台数", 4),
                     _score("统计周期完整", 20, ratio(sum(bool(p.get("period", {}).get("start") and p.get("period", {}).get("end")) for p in connected), len(connected)), "核对每个平台周期", len(connected)),

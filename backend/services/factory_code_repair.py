@@ -9,6 +9,8 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import site
 import subprocess
 import time
 import traceback
@@ -21,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PRIVATE = ROOT / '.runtime/code-repairs'
 ENABLED = ROOT / '.runtime/code-repair-enabled.json'
 TESTS = {
-    'backend/services/factory_management.py': ['backend/tests/test_factory_management.py', 'backend/tests/test_factory_management_followup.py'],
+    'backend/services/factory_management.py': ['backend/tests/test_factory_management.py', 'backend/tests/test_factory_management_followup.py', 'backend/tests/test_factory_publisher_handoff.py'],
     'backend/services/factory_management_followup.py': ['backend/tests/test_factory_management_followup.py', 'backend/tests/test_factory_management.py'],
     'backend/services/factory_operations.py': ['backend/tests/test_factory_management.py', 'backend/tests/test_factory_management_followup.py'],
     'backend/services/reference_watch.py': ['backend/tests/test_reference_watch.py'],
@@ -53,12 +55,45 @@ class RepairValidationFailure(ValueError):
 def receipt_context():
     result = {}
     for path, name in [('backend/services/factory_media_cleanup.py', '_receipt'),
+                       ('backend/services/factory_publishing.py', '_valid_evidence'),
                        ('backend/services/creator_connector.py', '_valid_evidence'),
                        ('backend/models/factory.py', 'FactoryPublication')]:
         text = (ROOT / path).read_text()
         node = next(n for n in ast.parse(text).body if getattr(n, 'name', None) == name)
         result[path + ':' + name] = ast.get_source_segment(text, node)
     return result
+
+
+def run_tests(tree, tests, timeout=300):
+    """Generated Python never sees the host's credentials, queues or network."""
+    sandbox = shutil.which('bwrap')
+    if not sandbox:
+        raise ValueError('缺少隔离测试运行器 bwrap；不在生产账户权限下执行模型生成代码')
+    if tree.resolve() == ROOT or any((tree / p).exists() for p in
+            ('.env', 'backend/.env', 'backend/distill.db')):
+        raise ValueError('隔离测试仅接受不含本机配置和数据库的代码工作树')
+    for directory in ('backend/storage', '.runtime'):
+        (tree / directory).mkdir(parents=True, exist_ok=True)
+    installed = Path(site.getusersitepackages())
+    dependencies = ['--ro-bind', str(installed), '/installed-packages'] if installed.is_dir() else []
+    # Only public checkout code and installed dependencies are visible. Config
+    # imports may create storage directories, but these exist in ephemeral tmpfs.
+    args = [sandbox, '--unshare-all', '--die-with-parent', '--new-session',
+            '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib',
+            '--ro-bind', '/lib64', '/lib64', '--symlink', 'usr/bin', '/bin',
+            '--ro-bind', str(ROOT / '.venv'), '/venv',
+            *dependencies,
+            '--ro-bind', str(tree), '/work', '--proc', '/proc', '--dev', '/dev',
+            '--tmpfs', '/tmp', '--tmpfs', '/work/backend/storage',
+            '--tmpfs', '/work/.runtime', '--chdir', '/work', '--clearenv',
+            '--setenv', 'PATH', '/venv/bin:/usr/bin:/bin',
+            '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'PYTHONPATH', '/work/backend:/installed-packages',
+            '--setenv', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD', '1',
+            '--setenv', 'PYTHONDONTWRITEBYTECODE', '1',
+            '--setenv', 'DATABASE_URL', 'sqlite://',
+            '--', '/venv/bin/python', '-m', 'pytest', '-q', '-p', 'no:cacheprovider',
+            '--disable-warnings', *tests]
+    return command(args, tree, timeout, env={'PATH': '/usr/bin:/bin'}, check=False)
 
 
 def command(args, cwd=ROOT, timeout=120, env=None, check=True):
@@ -190,23 +225,20 @@ def repair(key):
     command(['git', 'worktree', 'add', '--detach', str(tree), base])
     regression_path = 'backend/tests/test_repair_' + key.split(':')[-1] + '.py'
     (tree / regression_path).write_text(regression)
-    from services.factory_codex import subscription_environment
-    env = subscription_environment()
-    # Tests run against this isolated checkout and no populated env/database.
-    env.update(PYTHONPATH=str(tree / 'backend'), PYTEST_DISABLE_PLUGIN_AUTOLOAD='1', PYTHONDONTWRITEBYTECODE='1')
     python = str(ROOT / '.venv/bin/python')
-    before = command([python, '-m', 'pytest', '-q', regression_path], tree, 180, env, check=False)
+    before = run_tests(tree, [regression_path], 180)
     (directory / 'before-tests.log').write_text(before.stdout + before.stderr)
     if before.returncode != 1 or 'failed' not in before.stdout or 'ERROR collecting' in before.stdout:
         raise RepairValidationFailure('新增测试没有复现旧代码的行为故障，不能合入')
     apply_edits(tree, proposal['edits'])
-    checked = command([python, '-m', 'pytest', '-q', *tests, regression_path], tree, 300, env, check=False)
+    checked = run_tests(tree, [*tests, regression_path])
     (directory / 'after-tests.log').write_text(checked.stdout + checked.stderr)
     if checked.returncode:
         raise RepairValidationFailure('修复后相关测试未全部通过；保留隔离补丁，生产代码未改动')
     diff = command(['git', 'diff', '--', *paths], tree).stdout
     review, review_usage = _model('你是独立代码审核员。只依据输入审查修复是否解决问题、回归测试是否有效、是否损害质量门槛或发布安全。只返回JSON：{"approved":true或false,"reason":"具体理由"}。有疑问就拒绝。',
-        {'issue': data['description'], 'diff': diff, 'regression_test': regression, 'tests': checked.stdout[-3000:]})
+        {'issue': data['description'], 'diff': diff, 'regression_test': regression,
+         'read_only_dependencies': receipt_context(), 'tests': checked.stdout[-3000:]})
     _update(key, 'testing', review=review, review_usage=review_usage)
     if review.get('approved') is not True:
         (directory / 'review-feedback.log').write_text(str(review.get('reason', '未通过代码复核')))

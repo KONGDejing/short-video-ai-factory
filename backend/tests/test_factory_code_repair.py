@@ -1,6 +1,8 @@
 from pathlib import Path
 from unittest.mock import Mock
 import json
+import shutil
+import socket
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -15,6 +17,42 @@ def test_model_cannot_edit_credentials_security_gate_or_other_files():
                  'backend/services/creator_connector.py', 'backend/tests/test_factory_management.py'):
         with pytest.raises(ValueError):
             repair.validate_edits([{'path': path, 'old': 'x', 'new': 'y'}], allowed)
+
+
+def test_missing_test_sandbox_never_falls_back_to_host_execution(monkeypatch, tmp_path):
+    monkeypatch.setattr(repair.shutil, 'which', lambda _: None)
+    runner = Mock(); monkeypatch.setattr(repair, 'command', runner)
+    with pytest.raises(ValueError, match='隔离测试'):
+        repair.run_tests(tmp_path, ['test_generated.py'])
+    runner.assert_not_called()
+
+
+@pytest.mark.skipif(not shutil.which('bwrap'), reason='Linux isolated runner unavailable')
+def test_generated_tests_cannot_read_host_files_env_or_reach_host_network(tmp_path, monkeypatch):
+    tree = tmp_path / 'public'; (tree / 'backend').mkdir(parents=True)
+    private = tmp_path / 'private-canary'; private.write_text('test-only-marker')
+    monkeypatch.setenv('FACTORY_TEST_PRIVATE_MARKER', 'test-only-marker')
+    test = tree / 'test_isolation.py'
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0)); listener.listen()
+        port = listener.getsockname()[1]
+        test.write_text(f'''import os, socket
+from pathlib import Path
+import pytest
+def test_isolated():
+    assert not Path({str(private)!r}).exists()
+    assert 'FACTORY_TEST_PRIVATE_MARKER' not in os.environ
+    assert not Path('/work/backend/.env').exists()
+    assert not Path('/work/backend/distill.db').exists()
+    with pytest.raises(OSError):
+        Path('/work/test_isolation.py').write_text('changed')
+    with pytest.raises(OSError):
+        socket.create_connection(('127.0.0.1', {port}), timeout=0.3)
+''')
+        result = repair.run_tests(tree, ['test_isolation.py'])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '1 passed' in result.stdout
+    assert private.read_text() == 'test-only-marker'
 
 
 def test_patch_will_not_overwrite_changed_or_ambiguous_code(tmp_path):
