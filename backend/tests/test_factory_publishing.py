@@ -727,3 +727,27 @@ def test_repeated_topic_stops_before_any_platform_command(publishing, monkeypatc
             factory_publishing.begin_publication(db, publishing.item_id, 'prepare')
         assert db.query(FactoryPublication).count() == 0
     publishing.submit.assert_not_called()
+
+
+def test_prepare_transmits_only_item_verified_location(publishing):
+    from services.factory_publication_location import AIRSHOW_SOURCE
+    env = publishing
+    with env.sessions() as db:
+        item = db.get(FactoryItem, env.item_id)
+        run = db.get(FactoryRun, env.run_id)
+        run.sources = [{'id': 'airshow', 'url': AIRSHOW_SOURCE, 'text': '主展区（珠海国际航展中心）'}]
+        item.brief = {**item.brief, 'source_ids': ['airshow'], 'publication_location': {
+            'mode': 'place', 'place_key': 'zhuhai_airshow_center', 'relation': 'content_venue',
+            'content_source_url': AIRSHOW_SOURCE, 'content_evidence': '主展区（珠海国际航展中心）'}}
+        db.commit()
+        factory_publishing.begin_publication(db, item.id, 'prepare')
+    location = env.submit.call_args.args[1]['publication_location']
+    assert location['name'] == '珠海国际航展中心' and location['city'] == '珠海市'
+    assert location['attendance_claim'] is False
+    assert 'requested_publication_city' not in env.submit.call_args.args[1]
+
+
+def test_prepare_with_no_work_location_does_not_inherit_city(publishing):
+    with publishing.sessions() as db:
+        factory_publishing.begin_publication(db, publishing.item_id, 'prepare')
+    assert publishing.submit.call_args.args[1]['publication_location'] == {'mode': 'none'}

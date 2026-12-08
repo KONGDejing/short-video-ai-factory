@@ -21,6 +21,7 @@ def adapter():
     client = object.__new__(Adapter)
     client.page = Mock(url="https://cp.kuaishou.com/article/publish/video")
     client._upload_receipt = client._upload_error = client._verified_upload_item = None
+    client._location_control_visible = Mock(return_value=False)
     return client
 
 
@@ -123,6 +124,7 @@ def test_verified_upload_still_requires_matching_official_form_and_disclosure():
     client._verified_upload_item = PAYLOAD["item_id"]
     client.visible = Mock(return_value=Mock())
     client.page.locator.return_value.inner_text.return_value = PAYLOAD["title"]
+    client.set_publication_location(PAYLOAD)
     assert client.publication_control(PAYLOAD, PAYLOAD) is client.page.get_by_text.return_value
     client.visible.return_value = None
     with pytest.raises(ValueError, match="AI内容声明"):

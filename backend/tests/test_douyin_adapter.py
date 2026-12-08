@@ -135,6 +135,7 @@ def test_restored_session_does_not_wait_for_a_logged_out_login_button():
 @pytest.mark.parametrize('declaration_visible,ai_generated', [(False, True), (True, False)])
 def test_publish_requires_both_ai_flag_and_official_declaration(declaration_visible, ai_generated):
     client = adapter()
+    client.require_publication_location = Mock()
     client.page.url = 'https://creator.douyin.com/creator-micro/content/post/video'
     client.page.get_by_placeholder.return_value.input_value.return_value = '定稿标题'
     with patch.object(client, 'visible', return_value=Mock() if declaration_visible else None):

@@ -1,5 +1,6 @@
 """Kuaishou official creator login, based on its observed passport DOM."""
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -189,7 +190,45 @@ class Adapter(SubmissionWatch, BaseAdapter):
             self.page.wait_for_timeout(500)
         raise ValueError("尚未取得快手官方上传完成回执，已保留表单，未点击发布")
 
+    def _location_control_visible(self):
+        # Do not mistake a caption mentioning a place for an editor control.
+        labels = self.page.locator('label,[class*=form-item-label],button,[role=button]').filter(
+            has_text=re.compile(r'^\s*(?:作品)?(?:位置|地点|所在地|添加位置|添加地点)\s*[：:]?\s*$'))
+        return any(label.is_visible() for label in labels.all())
+
+    def set_publication_location(self, payload):
+        from services.factory_publication_location import requested_location
+        requested = requested_location(payload)
+        self._verified_location = None
+        if requested['mode'] != 'none':
+            raise ValueError('快手PC发布页的指定地点功能尚未核验（unsupported），未上传或提交')
+        if self._location_control_visible():
+            raise ValueError('快手出现未联调的地点控件，无法确认默认位置已清空，未点击提交')
+        self._verified_location = {
+            'status': 'unsupported', 'requested_location': requested,
+            'item_id': payload.get('item_id'), 'selected_text': None,
+            'verification_method': 'official_editor_no_verified_location_control',
+            'message': '当前PC发布表单未发现可核验地点控件，未设置地点；不代表IP属地已改变',
+            'attendance_claim': False,
+        }
+        return dict(self._verified_location)
+
+    def require_publication_location(self, prepared):
+        from services.factory_publication_location import requested_location
+        requested = requested_location(prepared)
+        evidence = getattr(self, '_verified_location', None)
+        if requested['mode'] != 'none':
+            raise ValueError('快手PC指定地点尚未核验（unsupported），未点击提交')
+        if (not evidence or evidence.get('requested_location') != requested
+                or evidence.get('item_id') != prepared.get('item_id')):
+            raise ValueError('本条快手作品地点检查未完成，未点击提交')
+        if self._location_control_visible():
+            raise ValueError('快手地点控件在准备后发生变化，未点击提交')
+
     def prepare(self, payload):
+        from services.factory_publication_location import requested_location
+        if requested_location(payload)['mode'] != 'none':
+            raise ValueError('快手PC指定地点尚未核验（unsupported），未上传或提交')
         # The home shortcut opens a new tab. Navigate to its observed official
         # target in this owned page so login inspection and publishing share it.
         self._upload_receipt, self._upload_error, self._verified_upload_item = None, None, None
@@ -215,8 +254,10 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if payload.get("cover_path"):
             self.page.locator('input[type=file][accept*="image"]').set_input_files(payload["cover_path"])
             self.page.wait_for_timeout(1500)
+        location = self.set_publication_location(payload)
         self.publication_control(payload, payload)
         return {"status": "prepared", "uploaded": True, "upload_evidence": receipt, "ai_disclosure": "内容为AI生成",
+                "location_evidence": location,
                 "message": "视频、文案、封面及AI声明已准备，等待定时提交"}
 
     def publication_control(self, payload, prepared):

@@ -370,18 +370,14 @@ def _payload(platform, action, payload):
         result['allow_download'] = False
         if payload.get('owner_attribution'):
             result['owner_attribution'] = payload['owner_attribution']
+    from services.factory_publication_location import normalize_publication_location
+    result['publication_location'] = normalize_publication_location(payload.get('publication_location'))
     if platform == 'douyin':
-        result["requested_publication_city"] = "北京"
         subjects = payload.get('hotspot_subjects', [])
         if not isinstance(subjects, list) or not all(isinstance(value, str) for value in subjects):
             raise ValueError('热点匹配资料格式无效')
         if 'hotspot_subjects' in payload:
             result['hotspot_subjects'] = [value.strip()[:160] for value in subjects[:6] if value.strip()]
-    elif platform == 'kuaishou':
-        from services.factory_transport_health import publication_city
-        city = publication_city()
-        if city:
-            result['requested_publication_city'] = city
     if payload.get("cover_path"):
         result["cover_path"] = _media(payload["cover_path"], {".png", ".jpg", ".jpeg"})
     result.update(revision_fields)
@@ -660,6 +656,9 @@ class _Browser:
             hotspot = getattr(self.adapter, '_verified_hotspot', None)
             if isinstance(hotspot, dict) and hotspot.get('status') == 'linked' and hotspot.get('item_id') == item_id:
                 publication_settings['hot_topic'] = dict(hotspot)
+        location = getattr(self.adapter, '_verified_location', None)
+        if isinstance(location, dict):
+            publication_settings['location_evidence'] = dict(location)
         ledger[ledger_key] = {"status": "attempting", "started_at": _now(),
                            'publication_settings': publication_settings}
         try:

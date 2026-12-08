@@ -278,8 +278,9 @@ def _begin_publication(db, item_id, action, platform):
         payload.update(video_path=variant.get("video_path") or item.media["video_path"],
                        cover_path=variant.get("cover_path") or item.media["cover_path"],
                        title=variant["title"], caption=caption, tags=tags, ai_generated=True)
+        from services.factory_publication_location import resolve_publication_location
+        payload['publication_location'] = resolve_publication_location(item, run)
         if platform == 'douyin':
-            payload['requested_publication_city'] = '北京'
             payload['allow_download'] = False
             payload['owner_attribution'] = (variant.get('delivery_quality') or {}).get('branding_signature')
             cited = set((item.content or {}).get('source_ids') or (item.brief or {}).get('source_ids') or [])

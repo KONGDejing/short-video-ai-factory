@@ -175,13 +175,14 @@ def test_payload_drops_credentials_and_rejects_media_outside_storage(monkeypatch
     cleaned = connector._payload("douyin", "prepare", payload)
     assert "password" not in cleaned and "cookies" not in cleaned
     assert cleaned["ai_generated"] is True
-    assert cleaned["requested_publication_city"] == "北京"
+    assert cleaned["publication_location"] == {"mode": "none"}
+    assert "requested_publication_city" not in cleaned
     from services import factory_transport_health
     private = tmp_path / 'kuaishou.env'
     private.write_text('KUAISHOU_PUBLICATION_CITY=\n')
     monkeypatch.setattr(factory_transport_health, 'PROXY_FILE', private)
     assert 'requested_publication_city' not in connector._payload('kuaishou', 'prepare', payload)
-    assert connector._payload('douyin', 'prepare', payload)['requested_publication_city'] == '北京'
+    assert connector._payload('douyin', 'prepare', payload)['publication_location'] == {'mode': 'none'}
     (storage / "escape.mp4").symlink_to(tmp_path / "outside.mp4")
     (tmp_path / "outside.mp4").write_bytes(b"fixture")
     with pytest.raises(ValueError, match="storage"):
@@ -274,3 +275,30 @@ def test_login_routes_never_expose_upload_payload_or_expired_image(monkeypatch):
         assert response.status_code == 200 and 'payload' not in response.json()
         result['action'] = 'publish'
         assert client.get('/api/factory/platforms/bilibili/login-commands/test').status_code == 404
+
+
+def test_location_evidence_is_persisted_with_receipt_and_idempotent_replay(monkeypatch, tmp_path):
+    browser, button = _browser(monkeypatch, tmp_path)
+    location = {'status': 'not_set', 'selected_text': '', 'item_id': 'item-1',
+                'verification_method': 'official_editor_location', 'requested_location': {'mode': 'none'}}
+    browser.adapter._verified_location = location
+    browser.adapter.wait_for_submission.return_value = {
+        'type': 'success_page', 'url': 'https://creator.douyin.com/success', 'text': '发布成功'}
+    first = browser.publish({'item_id': 'item-1'})
+    assert first['publication_settings']['location_evidence'] == location
+    assert connector._ledger('douyin')['item-1']['publication_settings']['location_evidence'] == location
+    assert browser.publish({'item_id': 'item-1'})['publication_settings']['location_evidence'] == location
+    button.click.assert_called_once()
+
+
+def test_connector_preserves_explicit_verified_place_without_global_city_override(monkeypatch):
+    from services.factory_publication_location import AIRSHOW_SOURCE
+    monkeypatch.setattr(connector, '_media', lambda value, suffixes: value)
+    payload = {'item_id': 'airshow', 'title': '珠海航展', 'video_path': 'fixture.mp4',
+               'requested_publication_city': '北京', 'publication_location': {
+                   'mode': 'place', 'place_key': 'zhuhai_airshow_center', 'relation': 'content_venue',
+                   'content_source_url': AIRSHOW_SOURCE, 'content_evidence': '主展区（珠海国际航展中心）'}}
+    for platform in ('douyin', 'kuaishou'):
+        clean = connector._payload(platform, 'prepare', payload)
+        assert clean['publication_location']['name'] == '珠海国际航展中心'
+        assert 'requested_publication_city' not in clean

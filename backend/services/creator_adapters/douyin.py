@@ -226,42 +226,70 @@ class Adapter(SubmissionWatch, BaseAdapter):
             raise ValueError("无法唯一定位官方作品位置控件，未提交")
         return control
 
+    @staticmethod
+    def _location_selection(control):
+        text = control.locator('.semi-select-selection-text').inner_text().strip()
+        return '' if text in {'', '输入地理位置', '请选择位置', '不添加位置'} else text
+
     def set_publication_location(self, payload):
-        city = payload.get("requested_publication_city")
-        if not city:
-            return None
-        if city != "北京":
-            raise ValueError("当前只联调了北京作品位置，未提交")
+        from services.factory_publication_location import requested_location
+        requested = requested_location(payload)
         self._verified_location = None
         control = self._location_control()
-        if 'semi-select-open' not in (control.get_attribute('class') or ''):
-            control.click()
-        # Select the city itself, never a university/landmark containing 北京.
-        option = self.page.get_by_role('option').filter(
-            has=self.page.get_by_text('北京市', exact=True))
-        if option.count() != 1 or not option.is_visible():
-            field = control.locator('input')
-            field.fill('北京市' if field.input_value() == '北京' else '北京')
-        option.wait_for(state='visible', timeout=15000)
-        if option.count() != 1 or '中国北京市' not in option.inner_text():
-            raise ValueError("官方搜索未返回唯一的中国北京市选项，未提交")
-        option.click()
-        selected = control.locator('.semi-select-selection-text').inner_text().strip()
-        if selected != '北京市':
-            raise ValueError("作品位置尚未选中北京市，未提交")
-        self._verified_location = {"city": "北京", "country": "CN", "selected_text": selected,
-                                   "verification_method": "official_editor_location"}
+        if requested['mode'] == 'none':
+            if self._location_selection(control):
+                control.hover(timeout=3000)
+                clear = control.locator('.semi-select-clear')
+                if clear.count() != 1 or not clear.is_visible():
+                    raise ValueError('官方默认作品位置无法清空，未点击提交')
+                clear.click(timeout=5000)
+                deadline = time.monotonic() + 5
+                while self._location_selection(control) and time.monotonic() < deadline:
+                    self.page.wait_for_timeout(100)
+                if self._location_selection(control):
+                    raise ValueError('官方作品位置仍有默认值，未点击提交')
+            selected, option_text, status = '', '', 'not_set'
+        else:
+            name = requested['name']
+            if 'semi-select-open' not in (control.get_attribute('class') or ''):
+                control.click()
+            option = self.page.get_by_role('option').filter(
+                has=self.page.get_by_text(name, exact=True))
+            if option.count() != 1 or not option.is_visible():
+                field = control.locator('input')
+                field.fill('')
+                field.fill(name)
+            option.wait_for(state='visible', timeout=15000)
+            if option.count() != 1:
+                raise ValueError('官方地点搜索结果不唯一，未点击提交')
+            option_text = option.inner_text().strip()
+            if not all(term in option_text for term in requested['address_match_terms']):
+                raise ValueError('官方地点名称对应的地址不符，未点击提交')
+            option.click()
+            selected = self._location_selection(control)
+            if selected != name:
+                raise ValueError('官方作品地点尚未正确选中，未点击提交')
+            status = 'selected'
+        self._verified_location = {
+            'status': status, 'selected_text': selected, 'official_option_text': option_text,
+            'requested_location': requested, 'item_id': payload.get('item_id'),
+            'verification_method': 'official_editor_location',
+            'city': requested.get('city'), 'country': requested.get('country'),
+            'attendance_claim': False,
+        }
         return dict(self._verified_location)
 
     def require_publication_location(self, prepared):
-        if not prepared.get("requested_publication_city"):
-            return
+        from services.factory_publication_location import requested_location
+        requested = requested_location(prepared)
         evidence = getattr(self, '_verified_location', None)
-        if (prepared['requested_publication_city'] != '北京' or not evidence
-                or evidence.get('city') != '北京'):
-            raise ValueError("作品位置北京尚未在官方表单核验，未点击提交")
-        if self._location_control().locator('.semi-select-selection-text').inner_text().strip() != '北京市':
-            raise ValueError("作品位置在准备后发生变化，未点击提交")
+        if (not evidence or evidence.get('requested_location') != requested
+                or evidence.get('item_id') != prepared.get('item_id')):
+            message = '作品位置北京尚未在官方表单核验' if requested['mode'] == 'legacy_city' else '本条作品地点尚未在官方表单核验'
+            raise ValueError(message + '，未点击提交')
+        expected = '' if requested['mode'] == 'none' else requested['name']
+        if self._location_selection(self._location_control()) != expected:
+            raise ValueError('作品位置在准备后发生变化，未点击提交')
 
     def _download_options(self):
         # Observed official 保存权限 group. Its inputs are checkboxes and their

@@ -82,7 +82,7 @@ def test_publish_cannot_get_submit_control_without_verified_download_permission(
     page = Mock(); page.url = 'https://creator.douyin.com/creator-micro/content/post/video'
     page.get_by_placeholder.return_value.input_value.return_value = '定稿标题'
     client = Adapter(SimpleNamespace(pages=[page]))
-    with patch.object(client, 'visible', return_value=Mock()):
+    with patch.object(client, 'visible', return_value=Mock()), patch.object(client, 'require_publication_location'):
         with pytest.raises(ValueError, match='禁止下载尚未'):
             client.publication_control({}, {'title': '定稿标题', 'ai_generated': True, 'allow_download': False})
     page.get_by_role.assert_not_called()

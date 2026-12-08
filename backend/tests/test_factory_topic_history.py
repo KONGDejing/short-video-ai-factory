@@ -10,6 +10,13 @@ def test_owner_cancelled_translation_is_blocked_even_without_database_record():
             h.deterministic_check({'title': title}, [])
 
 
+def test_owner_cancelled_box_unloading_cannot_return_under_a_new_title():
+    for title in ['搬箱机器人累计卸下5000万箱', 'Stretch卸货迎来新纪录']:
+        with pytest.raises(h.TopicReuse, match='用户已取消'):
+            h.deterministic_check({'title': title}, [])
+    h.deterministic_check({'title': 'AMD宣布收购Robotec.ai'}, [])
+
+
 def test_company_can_have_a_different_event_but_exact_title_cannot_repeat():
     history = [{'title': '谷歌让多个AI组队写代码'}]
     h.deterministic_check({'title': '谷歌新建数据中心'}, history)
