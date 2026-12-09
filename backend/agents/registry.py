@@ -196,3 +196,7 @@ ORIGINAL_REPORTING_RULE = '''
 for _role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'producer2', 'producer3', 'reviewer', 'publisher'):
     INSTRUCTIONS[_role] += ORIGINAL_REPORTING_RULE
 EDIT_REVIEW_INSTRUCTION += ORIGINAL_REPORTING_RULE
+
+# Workflow explainers need an interface-led edit, not a slide deck.
+for _role in ("director", "producer", "producer2", "producer3"):
+    INSTRUCTIONS[_role] += "\n介绍本工程AI剪辑流程时，按workflow_explainer_visuals组织电脑界面混剪：实际工作台、代码、素材浏览、波形和剪辑时间线配合口播；用有意义的推近、滚动与窗口切换，避免整片文字卡片/PPT。历史记录或流程可视化明确标注回放，不伪装实时执行，录屏隐藏账号、网络、凭据与用量面板。"
