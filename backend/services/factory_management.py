@@ -46,7 +46,7 @@ UPGRADES['engineer'] = '以可复现的故障、回归测试、代码提交和�
 def _delivery_policy(config=None):
     target = config.daily_target if config else DAILY_TARGET
     limits = video_platform_limits(config.platforms) if config else dict(PLATFORM_LIMITS)
-    return {"distribution_policy": POLICY, "shorts_per_day": target,
+    result = {"distribution_policy": POLICY, "shorts_per_day": target,
         "editor_quotas": editor_quotas(target), "max_short_submissions_per_day": min(target, sum(limits.values())),
         "short_seconds": 150, "delivery_mode": "scheduled",
         "platform_delivery_modes": {**dict.fromkeys(limits, "automated"), "bilibili": "manual"},
@@ -56,6 +56,15 @@ def _delivery_policy(config=None):
         "douyin_per_editor": None, "weekly_paper_target": 0, "weekly_paper_weekdays": [], "manual_originals_per_day": target,
         "account_automation_enabled": True, "automated_platforms": list(limits),
         "analytics_mode": "manual_or_historical"}
+    if config and config.owner_request_only:
+        from services.factory_owner_workflow import POLICY as OWNER_POLICY
+        result.update(distribution_policy=OWNER_POLICY, shorts_per_day=None, editor_quotas={},
+                      max_short_submissions_per_day=None, delivery_mode='owner_preview',
+                      single_platform_per_original=False, max_per_platform_per_day=None,
+                      platform_daily_limit=None, daily_zip_target=None, manual_originals_per_day=None,
+                      manual_platforms=[], platform_daily_limits={}, kuaishou_daily_limit=None,
+                      approval_required=True, same_master_platforms=['douyin', 'kuaishou'])
+    return result
 
 
 def initialize(db):
@@ -140,6 +149,10 @@ def weekly_results(db, platform, baseline, now=None):
 
 def sync_work_orders(db, state, analytics, now):
     """Persist assignments and verify observable deliverables on every patrol."""
+    from services.factory_owner_workflow import requested_only
+    if requested_only(db):
+        initialize(db)
+        return  # Owner batches have explicit work orders, not synthetic daily quotas.
     plan = initialize(db)
     local = now.astimezone(ZoneInfo("Asia/Shanghai"))
     start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)

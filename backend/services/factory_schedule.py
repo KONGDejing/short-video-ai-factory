@@ -606,6 +606,8 @@ def advance_slot(db, slot, config, now):
 
 
 def tick(db, config, now=None):
+    if getattr(config, 'owner_request_only', False):
+        return {'production': {'status': 'waiting_owner_request'}, 'slots_checked': 0}
     now = now or datetime.now(ZoneInfo(config.timezone))
     if config.manual_delivery_enabled or config.publish_enabled or (config.production_on_release_clock and config.schedule_enabled):
         plan_slots(db, config, now)

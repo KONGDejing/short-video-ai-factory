@@ -54,7 +54,7 @@ def automation_state(platform, *, limits=PLATFORM_LIMITS):
         "platform": platform,
         "mode": "automated" if enabled else "manual",
         "enabled": enabled,
-        "reason": (f'日常排期每天{limits.get(platform, PLATFORM_LIMITS[platform])}条独立原创，提交时声明AI制作，保留官方回执。'
+        "reason": ('用户确认后同片提交抖音与快手，声明AI制作并分别保留官方回执。'
                    if enabled else '账号自动化已停用，由本人使用平台官方客户端发布。'),
     }
 

@@ -47,10 +47,10 @@ export default function FactoryOperations({ analytics, operations, library }) {
     </section>}
     {operations && <section className="rounded-2xl border border-emerald-300/15 bg-[#0e1621] p-5">
       <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold text-slate-100">老周 · 今日管理台</h3><span className="text-xs text-slate-400">巡检：{time(operations.monitoring?.last_patrol_at)} · 日报 {operations.report_time} 北京时间</span></div>
-      <p className="mt-2 text-xs leading-6 text-slate-500">岗位任务由每日排期与当前问题分配。进度来自实际执行事件；{operations.assignments.length}位同事由同一工作流协调；三位剪辑师各自负责整条视频，重配音与渲染共用受内存保护的队列。</p>
+      <p className="mt-2 text-xs leading-6 text-slate-500">岗位任务按用户指定的批次与当前问题分配。进度来自实际执行事件；{operations.assignments.length}位同事由同一工作流协调；三位剪辑师各自负责整条视频，重配音与渲染共用受内存保护的队列。</p>
       {operations.breaking_news && <div className="mt-4 rounded-xl border border-sky-300/15 p-4">
-        <h4 className="text-sm font-semibold text-slate-200">每小时科技热点</h4>
-        <p className="mt-2 text-xs leading-5 text-slate-400">上次检查 {time(operations.breaking_news.last_check?.checked_at)} · 下次 {time(operations.breaking_news.next_check)}{operations.breaking_news.last_check?.result === 'sources_unavailable' ? ' · 本轮未取得可用来源' : operations.breaking_news.last_check && ` · 核对 ${operations.breaking_news.last_check.source_count} 份原文 · 新发现 ${operations.breaking_news.last_check.new_events} 条`}</p>
+        <h4 className="text-sm font-semibold text-slate-200">{operations.breaking_news.enabled === false ? '热点自动加发已关闭' : '每小时科技热点'}</h4>
+        {operations.breaking_news.enabled === false ? <p className="mt-2 text-xs text-slate-400">{operations.breaking_news.message}</p> : <p className="mt-2 text-xs leading-5 text-slate-400">上次检查 {time(operations.breaking_news.last_check?.checked_at)} · 下次 {time(operations.breaking_news.next_check)}{operations.breaking_news.last_check?.result === 'sources_unavailable' ? ' · 本轮未取得可用来源' : operations.breaking_news.last_check && ` · 核对 ${operations.breaking_news.last_check.source_count} 份原文 · 新发现 ${operations.breaking_news.last_check.new_events} 条`}</p>}
         {operations.breaking_news.events.length > 0 && <ul className="mt-3 space-y-2">{operations.breaking_news.events.map(event => <li key={event.source_url} className="text-xs leading-5 text-slate-300"><a className="text-sky-200" href={event.source_url} target="_blank" rel="noreferrer">{event.title}</a> · {TASK_STATUS[event.status]}{event.message && <span className="block text-slate-500">{event.message}</span>}</li>)}</ul>}
       </div>}
       {operations.management?.accountability?.demerit_count > 0 && <div className="mt-4 rounded-xl border border-rose-300/20 bg-rose-300/[0.03] p-4">

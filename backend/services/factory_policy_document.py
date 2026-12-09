@@ -8,7 +8,7 @@ def render_policy_document():
     p=editorial_policy()
     css='body{max-width:1150px;margin:35px auto;padding:0 20px;background:#0b1420;color:#e4edf6;font:16px/1.8 sans-serif}h1{font-size:28px}article{padding:20px;border:1px solid #34506a;border-radius:12px;margin:18px 0}a{color:#86d7ff}table{border-collapse:collapse;width:100%}th,td{padding:12px 8px;text-align:left;vertical-align:top;border-bottom:1px solid #314255}strong{color:#a8e5d5}.notice{padding:16px;background:#20372d;border-radius:10px}@media(max-width:700px){table{font-size:12px}td,th{padding:8px 4px}}'
     parts=['<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>三位剪辑师职责与发布规则</title><style>'+css+'</style>',
-        '<h1>三位剪辑师职责与发布规则</h1><p class="notice">三位剪辑师共同制作科技传播视频：小影每天3条，小影2和小影3每天各2条，总共7条。抖音4条、快手3条，各自发布独立原创。短视频收到全部目标平台回执后清理本地媒体，发布记录保留。</p>']
+        '<h1>三位剪辑师职责与发布规则</h1><p class="notice">三位剪辑师按用户指定数量与题材制作科技传播视频，不再每日固定排产或热点自动加发。成片先交用户预览，确认后将同一视频提交抖音和快手。短视频收到全部目标平台回执后清理本地媒体，发布记录保留。</p>']
     parts.append('<article><h2>' + escape(STRATEGY['positioning']) + '</h2><p>'
                  + escape(STRATEGY['audience_promise']) + '</p><p>'
                  + escape(STRATEGY['editorial_priority']) + '</p></article>')

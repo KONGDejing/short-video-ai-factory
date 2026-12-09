@@ -30,6 +30,9 @@ def _schedule_factory():
     """Read the live schedule every minute; a daily unique key prevents repeats."""
     init_db()
     with SessionLocal() as db:
+        from services.factory_owner_workflow import requested_only
+        if requested_only(db):
+            return {"status": "waiting_owner_request"}
         paused = db.query(FactoryRun).filter_by(status="paused_memory").first()
         if paused:
             return {"status": "paused_memory", "run_id": paused.id}

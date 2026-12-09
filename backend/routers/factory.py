@@ -106,11 +106,14 @@ def saved_editorial_policy():
 def update_settings(data: SettingsUpdate, db: Session = Depends(get_db)):
     config = get_config(db)
     updates = data.model_dump(exclude_none=True)
+    if config.owner_request_only and any(updates.get(key) for key in
+            ('schedule_enabled', 'production_on_release_clock', 'publish_enabled', 'auto_publish_xiaohongshu')):
+        raise HTTPException(409, '当前按用户通知制作，预览确认后同片提交抖音和快手；不启用每日定额与自动加发')
     from services.factory_platform_policy import automation_enabled
     if updates.get("auto_publish_xiaohongshu") and not automation_enabled("xiaohongshu"):
         raise HTTPException(409, '小红书发布通道尚未启用')
     merged = {**config_dict(config), **updates}
-    if len(merged['publish_times']) != 4:
+    if not config.owner_request_only and len(merged['publish_times']) != 4:
         raise HTTPException(422, '抖音每天需要四个基准时段')
     from services.factory_release_plan import scheduled_times
     from types import SimpleNamespace

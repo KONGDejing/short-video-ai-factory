@@ -19,13 +19,13 @@ WEEKLY_PAPER_QUOTA = 0
 DAILY_TARGET = sum(DAILY_EDITOR_QUOTAS.values())
 DEFAULT_PUBLISH_TIMES = ("17:00", "19:00", "20:00", "22:00")
 for _editor in EDITOR_IDS:
-    AGENT_MAP[_editor]["daily_quota"] = DAILY_EDITOR_QUOTAS[_editor]
-    AGENT_MAP[_editor]["description"] += " 日常7条由小影3条、小影2两条、小影3两条组成，均做科技传播；论文专岗及周排产已取消。抖音4条、快手3条，每条分配一个自动发布平台，保留AI声明、官方核验与提交回执。"
+    AGENT_MAP[_editor]["daily_quota"] = None
+    AGENT_MAP[_editor]["description"] += " 按用户指定数量和题材分工，没有每日固定产量；成片先预览，用户确认后同片提交抖音与快手，保留AI声明、官方核验与提交回执。"
 
 PLATFORMS = [
     {"id": "douyin", "name": "抖音", "status": "manual", "description": "下载完整素材包，由本人使用官方客户端发布。"},
     {"id": "xiaohongshu", "name": "小红书", "status": "manual", "description": "下载完整素材包，由本人使用官方客户端发布。"},
-    {"id": "kuaishou", "name": "快手", "status": "manual", "description": "每天自动提交3条独立作品。"},
+    {"id": "kuaishou", "name": "快手", "status": "manual", "description": "用户确认后，与抖音提交同一成片。"},
     {"id": "bilibili", "name": "哔哩哔哩", "status": "manual", "description": "下载完整素材包，由本人使用官方客户端发布。"},
 ]
 
@@ -74,11 +74,11 @@ INSTRUCTIONS["researcher3"] = """你是小影3的专属素材研究员。只依�
 DIRECTOR_HOOK_INSTRUCTION = """老周对真实粉丝增长负责。为这一条内容设计两个不同开场备选，只改变开场方式；选择一个，说明观众收益、本条怎样兑现、首镜头需要展示什么证据、持续关注的价值。开场8–40字，优先真实动作或结果，必要时用具体短问题；不可捏造数字、冲突、现场经历或留答案到关注后。只使用给定sources，不得新增未经核实事实。输出 {"hooks":["开场A","开场B"],"selected":0,"viewer_value":"","payoff":"本条将完整回答什么","opening_visual":"首镜头对应的真实证据","follow_value":"持续提供什么","source_ids":["已有id"],"experiment":"只改变开场方式，同平台同系列同发布后时长比较；样本不足不判断有效"}。selected是0或1。"""
 INSTRUCTIONS["writer"] += "\n若brief.engagement_plan存在，hook必须原样采用老周选中的开场；正文兑现payoff并提供payoff_excerpt（正文中回答核心问题的连续原话）。结尾先讲完内容，再用一句关注提醒承接长期价值，可自然补一句有帮助就点个赞，不反复催促或强要三连。"
 INSTRUCTIONS["reviewer"] += "\n有engagement_plan时核查选中开场是否有来源、正文payoff_excerpt是否真正兑现承诺；不能只因字段齐全通过。确认关注提醒自然、有实际长期价值。"
-INSTRUCTIONS["researcher"] += "\n日常每天7条，小影3条、小影2两条、小影3两条，均做科技传播。任务提供editor_quotas时，候选必须明确editor_id并覆盖每位剪辑师配额，题材在三人间灵活分配。category准确标记实际科技场景或新闻类别；候选可多于目标，但材料不足明确报缺口，不加开生产。"
-INSTRUCTIONS["director"] += "\n任务提供editor_quotas时，选中计划必须逐岗位恰好满足配额；完整日计划小影3条、小影2两条、小影3两条，合计7条。三人都做科技传播，按真实素材与工作量分工，不开论文专刊或weekly_papers批次。不能把全部选题交给一个人，不能超出目标或为补配额新增无来源选题。"
+INSTRUCTIONS["researcher"] += "\n按用户通知的本轮数量制作，三位剪辑师均做科技传播，不自行增加每日任务。任务提供editor_quotas时，候选必须明确editor_id并覆盖每位剪辑师配额，题材在三人间灵活分配。category准确标记实际科技场景或新闻类别；候选可多于目标，但材料不足明确报缺口，不加开生产。"
+INSTRUCTIONS["director"] += "\n任务提供editor_quotas时，选中计划必须逐岗位恰好满足配额；本轮产量以用户指定数量为准，不再按每日7条排产。三人都做科技传播，按真实素材与工作量分工，不开论文专刊或weekly_papers批次。不能把全部选题交给一个人，不能超出目标或为补配额新增无来源选题。"
 
 for _role in ("director", "writer", "producer", "producer2", "producer3", "publisher"):
-    INSTRUCTIONS[_role] += "\n如任务提供platform_style/platform_styles，按其中narrative与copy完成该平台的口播、剪辑或发布文案。平台风格是我们的创作安排，不代表官方推荐规则。每天7个独立核心问题。抖音4条、快手3条分别发布；人工跨平台选用不另算原创。三人共享科技传播方向，每条题材仍须独立叙事，不套重复模板。"
+    INSTRUCTIONS[_role] += "\n如任务提供platform_style/platform_styles，按其中narrative与copy完成该平台的口播、剪辑或发布文案。平台风格是我们的创作安排，不代表官方推荐规则。本轮每条必须有独立核心问题；用户确认后的同一成片同时用于抖音与快手，跨平台不另算原创。三人共享科技传播方向，每条题材仍须独立叙事，不套重复模板。"
 
 for _role in ("writer", "reviewer", "producer2"):
     INSTRUCTIONS[_role] += "\n若paper_document.kind为technical_report，素材是官方技术报告/系统卡，必须按报告原文和条件讲解，不能称arXiv论文或同行评审；仍按真实PDF页码、逐字evidence_quote和paper_highlights协议定位证据，至少展示首页与方法、结果/局限页。官方演示不能冒称本账号实测。"
@@ -89,7 +89,7 @@ for _role in ('researcher', 'researcher3'):
 对每个重大事件交代：哪些是本人/公司已确认事实，哪些只是媒体指控，哪些尚未调查完成；不从离职推导犯罪、泄密或求职，不扩写家庭隐私。只用现有source_id与原文，不拿模型旧知识否认刚发生的事件。发现已有可靠原文但缺视频时，仍须报告事件与具体补素材需求，不能把事实线索静默丢掉，也不能声称素材已就绪。
 小探负责优先级、观众问题和选题上报；小探3负责原文证据、时间线、可用画面与交接。两人都须在输出增加breaking_event_status数组，每项含source_id、confirmed_facts、unconfirmed、recommendation、visual_gap；缺证据明确待核，不编造八卦。虚构招聘反讽等创作应另列fictional_satire建议，明确标识虚构人物台词和规则，不能当作真实采访或企业制度。原文解释可以请求公告截图、高亮与原创图解；节目动画或真实画面未实际完成前不得虚报已制作。
 """
-INSTRUCTIONS['director'] += "\n每日目标是7条，小影最多3条、小影2最多2条、小影3最多2条。程序若提供因素材缺口缩减的本轮target/editor_quotas，只安排已核验可制作部分；缺口继续记录，不能改写每日目标、放宽事实或去重门槛，也不能让有材料的人等待无材料岗位。"
+INSTRUCTIONS['director'] += "\n没有每日固定目标，按用户要求安排本轮人数、数量和题材。程序若提供因素材缺口缩减的本轮target/editor_quotas，只安排已核验可制作部分；缺口继续记录，不能改写每日目标、放宽事实或去重门槛，也不能让有材料的人等待无材料岗位。"
 INSTRUCTIONS['reviewer'] += "\n当前task_mode=script_review时只审核口播事实、证据、开场兑现与关注理由。writer的scenes是内容提纲，不是已完成剪辑；不能因提纲单段引用多页、同页多次提及、尚无asset_ids/paper_focus/paper_highlights或script_review自身尚不存在而拒绝事实正确的口播。真实用页、高亮、重复帧与分镜协议由后续独立task_mode=edit_review和渲染器严格检查；本阶段通过不等于成片通过。"
 for _role in ('writer', 'reviewer', 'producer2'):
     INSTRUCTIONS[_role] += '\n若paper_document.kind为official_document，素材是官方公告、声明、公司资料或明确标为阅读排版的原文摘录，不是论文或系统卡。仍逐页核对evidence_quote和高亮、同一页只用一次；按当前新闻或工具解读讲解，不称arXiv或科研成果。可用原文解释已确认事实、调查边界和产品条件，但不能冒充实测、现场采访或原公司网页截图。'
@@ -99,11 +99,11 @@ from services.factory_editorial_policy import editor_profile
 for _owner in EDITOR_IDS:
     _profile = editor_profile(_owner)
     AGENT_MAP[_owner]['role'] = '剪辑师 · ' + _profile['direction']
-    AGENT_MAP[_owner]['description'] = _profile['subjects'] + '。' + _profile['visual'] + f' 每日{DAILY_EDITOR_QUOTAS[_owner]}条；每日共7条，按内容与排期分配抖音4条、快手3条。'
+    AGENT_MAP[_owner]['description'] = _profile['subjects'] + '。' + _profile['visual'] + ' 按用户指定数量制作；先预览，确认后同片提交抖音与快手。'
     INSTRUCTIONS[_owner] += '\n固定岗位：' + str(_profile)
 INSTRUCTIONS['writer'] += '\n先读来源visual_assets中已核对的实际对象、动作与可用时间窗，再完成独立口播。口播定稿后才安排剪辑；某个动作只有8秒画面，就不能为它写30秒具体动作解说。多讲有足量对应证据的研究进展与机制，不让没有相应画面的例子占据全片，也不把内部改稿说明说给观众。'
 INSTRUCTIONS['writer'] += '\n严格按任务editor_profile独立写口播：小影讲前沿科技成果与AI真实落地场景，有惊奇感和具体机制，不写成使用教程；小影2同样讲科技现场、真实成果或热点事件，沿用当前选定音色；小影3讲海外人物/公司新闻，有事件、转折、影响。先完整口播，后逐句配镜头，三类不得共用一种叙事模板。'
-INSTRUCTIONS['director'] += '\n每天小影3条、小影2两条、小影3两条，三人都做科技场景与新闻，抖音4条、快手3条。不再安排论文周刊。研究与选题以editor_profiles及最新选题主线为准，people_watchlist仅作人物检索线索，不限制国防、航天和国产装备报道。不得因论文页面方便就让其他岗位也生产整片PPT。'
+INSTRUCTIONS['director'] += '\n三人按用户指定任务制作科技场景与新闻，成片经用户预览确认后用于抖音和快手。不再安排论文周刊。研究与选题以editor_profiles及最新选题主线为准，people_watchlist仅作人物检索线索，不限制国防、航天和国产装备报道。不得因论文页面方便就让其他岗位也生产整片PPT。'
 INSTRUCTIONS['researcher'] += '\n候选须提供editor_id=producer/producer2/producer3以及editor_track=technology_scenes/people_news。小影重点找最新成果与真实实验/落地画面，覆盖软件、智能体、硬件、陪伴玩具、端侧AI、机器人、无人驾驶/船舶/无人机、低空与航天；小影2同样追踪上述真实科技成果与新闻；小影3按观察池找海外人物和公司重大事件。人物名单只是线索，不能冒充当天新闻。'
 INSTRUCTIONS['researcher3'] += '\n最新职责：为小影3采集海外人物及科技公司大新闻，以people_watchlist为范围；辛顿、Meta、OpenAI/GPT、Anthropic/Claude、美股七姐妹、SpaceX、AMD、闪迪与美光等均需追踪。国内只关注Kimi、DeepSeek、智谱、千问、文心一言、腾讯、豆包，不扩展其他国内企业负责人。产品展示与展会成果交给小影；小影3围绕人物言论、公司决策、重大合作、人事、争议及影响写新闻故事。'
 INSTRUCTIONS['director'] += '\n日常选题优先安排更多能用真实实拍或实机贯穿全片的作品。开工前核对来源与可用时间码，挑选足以剪成完整故事的多个不同镜头。'
@@ -179,7 +179,7 @@ EDIT_REVIEW_INSTRUCTION += NARRATION_CAPTION_RULE
 INSTRUCTIONS['engineer'] = '修复已记录的程序问题；复现旧代码故障、验证修复和相关测试，保留代码提交与验收证据。不能删除真实报警、降低视频质检或绕过账号验证，不能把素材缺口当成代码问题。凭据、发布队列、回执和私人配置不进入模型或Git。'
 INSTRUCTIONS['director'] += '\n程序故障分派小修并跟踪补丁、测试、Git提交和部署结果；缺素材交研究员、官方身份核验交本人，不只登记问题而不推进。未修复保持受阻，不能为了消除逾期而改成已完成。'
 
-DEFENSE_TECH_FOCUS = '\n2026-12-08选题更新：同等时效和证据条件下，优先国防科技、国产装备创新与信息防护的真实现场，关注防录音等不含机器人或航展关键词的新演示。用具体动作和结果通俗、正向展示科研工程进展，明确展会样机、单次手机测试与正式应用的区别，不虚构性能、覆盖范围或列装情况。普通装备和信息防护报道不受国内公司人物观察池限制。新增粉丝与评论是选题反馈，未比较同龄作品数据前不宣称增长效果已验证；保持现有日常发布配额。'
+DEFENSE_TECH_FOCUS = '\n2026-12-08选题更新：同等时效和证据条件下，优先国防科技、国产装备创新与信息防护的真实现场，关注防录音等不含机器人或航展关键词的新演示。用具体动作和结果通俗、正向展示科研工程进展，明确展会样机、单次手机测试与正式应用的区别，不虚构性能、覆盖范围或列装情况。普通装备和信息防护报道不受国内公司人物观察池限制。新增粉丝与评论是选题反馈，未比较同龄作品数据前不宣称增长效果已验证；不设每日定额，按用户通知开工并等待预览确认。'
 for _role in ('director', 'researcher', 'researcher3', 'writer', 'producer', 'producer2', 'producer3', 'reviewer'):
     INSTRUCTIONS[_role] += DEFENSE_TECH_FOCUS
 

@@ -71,7 +71,9 @@ def overview(db, now=None):
         FactoryRun.id.in_({i.run_id for i in items}))).all()
     from services.factory_management_followup import planning_failure_alerts, day_delivery
     alerts.extend(planning_failure_alerts(db, day_runs))
-    daily_ids = {r.id for r in day_runs if r.settings_snapshot.get('production_kind','daily') == 'daily'}
+    owner_mode = bool(config and config.owner_request_only)
+    daily_ids = {r.id for r in day_runs if r.settings_snapshot.get('production_kind','daily')
+                 == ('owner_requested' if owner_mode else 'daily') and r.status != 'cancelled'}
     items = [i for i in items if i.run_id in daily_ids]
     current_runs = {r.id for r in day_runs if r.settings_snapshot.get('distribution_policy') == POLICY
                     and r.settings_snapshot.get('production_kind','daily') == 'daily'
@@ -123,8 +125,10 @@ def overview(db, now=None):
     completed = sum(i.status == "completed" for i in items)
     result = {"day": now.date().isoformat(), "assignments": assignments, "alerts": alerts, "resolved_issues": resolved_issues,
               "improvements": improvements, "report_time": "22:30", "timezone": "Asia/Shanghai",
-              "summary": {"completed": completed, "target": config.daily_target if config else DAILY_TARGET,
-                          "publish_target": len(scheduled_times(config)) if config else 4,
+              "summary": {"completed": completed, "target": (sum(r.target_count for r in day_runs if r.id in daily_ids)
+                          if owner_mode else config.daily_target if config else DAILY_TARGET),
+                          "publish_target": 0 if owner_mode else len(scheduled_times(config)) if config else 4,
+                          "owner_request_only": owner_mode,
                           "scheduled_slots": len(slots), "ready_150_seconds": long_ready,
                           "fully_submitted_slots": sum(s.status == "submitted" for s in slots),
                           "failed_items": sum(i.status == "failed" for i in items)},

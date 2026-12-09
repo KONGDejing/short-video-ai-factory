@@ -23,6 +23,7 @@ from services.factory_editorial_policy import (
     POLICY, SPACE_TOPIC_PATTERN, editor_profile, editorial_policy, is_space_story, people_context,
 )
 from services.factory_usage import item_usage, batch_usage, usage_context, summarize_usage
+from services.factory_owner_workflow import POLICY as OWNER_POLICY
 
 TERMINAL = {"completed", "partial", "failed", "cancelled", "paused_memory"}
 FACTORY_DIR = settings.STORAGE_DIR / "factory"
@@ -41,7 +42,7 @@ def config_dict(config):
     from services.factory_release_plan import DAILY_OUTPUT, THREE_PLATFORM_PLAN, full_video_plan, video_platform_limits, video_times
     limits = video_platform_limits(config.platforms)
     keys = ("daily_target", "target_duration_seconds", "sector", "schedule_enabled", "schedule_time", "timezone", "platforms", "max_revisions", "max_llm_calls", "auto_publish_xiaohongshu", "visual_style", "publish_enabled", "publish_times", "manual_delivery_enabled", "production_on_release_clock")
-    return {**{key: getattr(config, key) for key in (*keys, "publish_jitter_seconds")},
+    result = {**{key: getattr(config, key) for key in (*keys, "publish_jitter_seconds")},
             "editor_quotas": editor_quotas(min(config.daily_target, DAILY_OUTPUT)),
             "distribution_policy": POLICY, "platform_daily_limit": 4,
             "douyin_per_editor": None, "manual_platforms": ["xiaohongshu", "kuaishou"], "editorial_policy_version": 6,
@@ -55,12 +56,21 @@ def config_dict(config):
             "kuaishou_publish_times": list(video_times("kuaishou", config.platforms)),
             "xiaohongshu_publish_times": list(video_times("xiaohongshu", config.platforms)),
             "platform_automation": {p: automation_state(p, limits=limits) for p in config.platforms}}
+    result['owner_request_only'] = bool(getattr(config, 'owner_request_only', False))
+    if result['owner_request_only']:
+        result.update(distribution_policy=OWNER_POLICY, production_kind='owner_requested',
+                      release_plan=None, platform_daily_limits={}, platform_daily_limit=None,
+                      manual_platforms=[], approval_required=True, same_video_platforms=['douyin', 'kuaishou'],
+                      schedule_enabled=False, production_on_release_clock=False, publish_enabled=False)
+    return result
 
 
 def get_config(db):
     config = db.get(FactoryConfig, 1)
     if not config:
-        config = FactoryConfig(id=1)
+        config = FactoryConfig(id=1, owner_request_only=True, schedule_enabled=False,
+                               production_on_release_clock=False, publish_enabled=False, daily_target=1,
+                               platforms=['douyin', 'kuaishou'])
         db.add(config)
         try:
             db.commit()
@@ -129,6 +139,7 @@ def run_detail(db, run):
             state = automation_state(platform)
             selected = (route.get('policy') == POLICY and route.get(f'{platform}_selected') is True
                         and (platform == 'douyin' or route.get('release_plan') == THREE_PLATFORM_PLAN))
+            selected = selected or (route.get('policy') == OWNER_POLICY and platform in route.get('required_platforms', []))
             if not selected:
                 state = {**state, 'enabled': False, 'mode': 'archive', 'reason': '完整成片和文案已归档。'}
             can_publish = (publishing_enabled and state['enabled'] and effective_automation_enabled(platform)
@@ -224,6 +235,9 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
               editor_quota_override=None, production_kind="daily", enqueue=True, *, breaking_order=None, now=None):
     from services.factory_release_plan import DAILY_OUTPUT
     config = config_dict(get_config(db))
+    owner_requested = config.get('owner_request_only') is True
+    if owner_requested and (trigger != 'manual' or target_count is None or release_slot_ids or breaking_order):
+        raise ValueError('当前按用户通知开工，必须明确本次制作数量，不再定时或热点加产')
     target = target_count or config["daily_target"]
     if config['visual_style'] != 'tech_montage':
         raise ValueError('科技传播制作不使用统一文字卡片；请选择对应的真实动态素材模式')
@@ -263,7 +277,7 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
             production_kind = KIND
         config['breaking_news_key'] = breaking_order.key
         config['breaking_news_source_id'] = breaking_order.evidence['source']['id']
-    config['production_kind'] = production_kind
+    config['production_kind'] = 'owner_requested' if owner_requested else production_kind
     config['event_headline_required'] = production_kind != 'weekly_papers'
     if not queue_available():
         raise RuntimeError("Redis 任务队列暂不可写，等待服务恢复")
@@ -312,7 +326,7 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
         weekly_target += len(credited)
     if production_kind == 'weekly_papers' and weekly_target + target > 2:
         raise ValueError('本周2条论文名额已预留，请恢复原论文批次，不能重复加产')
-    if production_kind == 'daily' and used_target + target > DAILY_OUTPUT:
+    if not owner_requested and production_kind == 'daily' and used_target + target > DAILY_OUTPUT:
         raise ValueError('当天7条原创生产名额已预留；请恢复原批次或显式调整未开工计划，避免自动加产')
     config['production_day'] = production_day
     pressure = None
@@ -912,7 +926,7 @@ def _make_plan(run_id):
                 brief['douyin_hot_topic'] = hot_candidates[idx]
             db.add(FactoryItem(run_id=run_id, position=next(positions), brief=brief))
         db.flush()
-        if db.get(FactoryRun, run_id).settings_snapshot.get("distribution_policy") == POLICY:
+        if db.get(FactoryRun, run_id).settings_snapshot.get("distribution_policy") in {POLICY, OWNER_POLICY}:
             from services.factory_distribution import assign_distribution, local_day
             run = db.get(FactoryRun, run_id)
             slot_ids = run.settings_snapshot.get("release_slot_ids", [])
@@ -924,7 +938,8 @@ def _make_plan(run_id):
                 dates[item.id] = planned_day
             routes = assign_distribution(db, run_id, slots=dates)
             from services.factory_schedule import bind_editor_releases
-            bind_editor_releases(db, run, routes)
+            if run.settings_snapshot.get('distribution_policy') != OWNER_POLICY:
+                bind_editor_releases(db, run, routes)
         db.commit()
     emit(run_id, "director", "planning", decision.get("reason", "生产计划已下达"), "completed")
 
@@ -1486,7 +1501,8 @@ def _package(run_id, item_id):
         video_filename = safe_filename(content["title"], ".mp4")
         platforms = run.settings_snapshot["platforms"]
         route = item.brief.get("distribution") or {}
-        shared = bool(route.get('release_plan'))
+        owner_preview = run.settings_snapshot.get('distribution_policy') == OWNER_POLICY
+        shared = bool(route.get('release_plan')) or owner_preview
         if route.get("day"):
             signature = "".join(c.casefold() for c in content.get("script", "") if c.isalnum())
             for other in db.query(FactoryItem).filter(FactoryItem.id != item.id, FactoryItem.status != "deferred"):
@@ -1494,7 +1510,12 @@ def _package(run_id, item_id):
                         and signature == "".join(c.casefold() for c in other.content.get("script", "") if c.isalnum())):
                     raise ValueError("同日作品出现相同口播，需重写独立内容，不能换标题或跨平台重复交付")
         new_distribution = run.settings_snapshot.get('distribution_policy') == POLICY
-        if new_distribution:
+        if owner_preview:
+            if route.get('policy') != OWNER_POLICY:
+                raise ValueError('缺少用户预览与双平台交付计划')
+            platforms = ['douyin', 'kuaishou']
+            existing = [p for p in existing if p['platform'] in platforms]
+        elif new_distribution:
             if route.get('policy') != POLICY:
                 raise ValueError('本条尚未确定发布平台或每周人工交付计划')
             if run.settings_snapshot.get('breaking_news_key'):
@@ -1581,6 +1602,8 @@ def _package(run_id, item_id):
         emit(run_id, "publisher", "engagement_handoff", "小麦已依据含关注提醒的完整口播生成平台文案",
              "completed", validate_follow_prompt(content))
     packages = []
+    if owner_preview:
+        variants.sort(key=lambda p: p['platform'] != 'douyin')
     directory = FACTORY_DIR / run_id / item_id
     directory.mkdir(parents=True, exist_ok=True)
     previous = {p["platform"]: p for p in existing}
@@ -1636,7 +1659,12 @@ def _package(run_id, item_id):
             paper_style = uses_paper_layout(content)
             finish_options.update(persistent_title=not paper_style, branding=brand,
                                   attribution_y=1760 if paper_style else 1420 if caption_safe_version else 700)
-        if reuse_finish:
+        shared_master = next((p for p in packages if p['platform'] == 'douyin'), None) if owner_preview else None
+        if shared_master:
+            delivery_video = Path(shared_master['video_path'])
+            delivery_quality = shared_master['delivery_quality']
+            cover_path = Path(shared_master['cover_path'])
+        elif reuse_finish:
             delivery_video, delivery_quality = Path(old['video_path']), old['delivery_quality']
         else:
             delivery_quality = render_delivery_video(media["video_path"], cover_path, delivery_video, **finish_options)
@@ -1690,7 +1718,8 @@ def _package(run_id, item_id):
         from services.factory_original_archive import save_original_archive
         saved = save_original_archive(content, packages, media, directory, route)
         _save_item(item_id, media={**media, **saved}, status='completed', error=None)
-    emit(run_id, "publisher", "adapting", f"已交付 {len(packages)} 份完整人工发布包，等待用户在官方客户端发布", "completed")
+    emit(run_id, "publisher", "adapting", (f"已交付同一成片和两平台文案，等待用户预览确认"
+         if owner_preview else f"已交付 {len(packages)} 份完整人工发布包，等待用户在官方客户端发布"), "completed")
 
 
 @batch_usage("reporting")

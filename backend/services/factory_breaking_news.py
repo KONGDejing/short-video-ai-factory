@@ -113,7 +113,7 @@ def scan_if_due(now=None):
     with SessionLocal() as db:
         config = db.get(FactoryConfig, 1)
         watch = db.get(FactoryWorkOrder, WATCH_KEY)
-        if not config or not config.schedule_enabled or (watch and watch.due_at > utc(now)):
+        if not config or config.owner_request_only or not config.schedule_enabled or (watch and watch.due_at > utc(now)):
             return None
     if memory_state()['blocked']:
         return None
@@ -212,6 +212,8 @@ def _reconcile(db, now):
 def dispatch(db, config, now):
     from services.factory_service import start_run
 
+    if config.owner_request_only:
+        return None
     _reconcile(db, now)
     if not (config.schedule_enabled and config.publish_enabled and PLATFORM in config.platforms):
         return None
@@ -242,6 +244,11 @@ def dispatch(db, config, now):
 
 
 def overview(db):
+    from services.factory_owner_workflow import requested_only
+    if requested_only(db):
+        return {'enabled': False, 'mode': 'owner_requested', 'interval_minutes': None,
+                'last_check': None, 'next_check': None, 'events': [],
+                'message': '按用户通知制作，热点不再自动开工或加发；历史记录保留。'}
     watch = db.get(FactoryWorkOrder, WATCH_KEY)
     rows = db.query(FactoryWorkOrder).filter_by(kind=KIND).order_by(FactoryWorkOrder.due_at.desc()).limit(8)
     return {'interval_minutes': 60, 'last_check': watch.evidence if watch else None,

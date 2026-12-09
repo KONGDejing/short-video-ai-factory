@@ -129,6 +129,9 @@ def guard_publication(db, item, platform, action, *, timezone_name='Asia/Shangha
     db.execute(update(FactoryRun).where(FactoryRun.id == item.run_id).values(heartbeat_at=FactoryRun.heartbeat_at))
     db.refresh(item, ['brief'])
     run = db.get(FactoryRun, item.run_id)
+    from services.factory_owner_workflow import is_owner_batch, reservation
+    if is_owner_batch(run):
+        return reservation(db, item, platform, action, now or datetime.now(timezone.utc), timezone_name)
     route = (item.brief or {}).get('distribution') or {}
     if (not run or run.settings_snapshot.get('distribution_policy') != CURRENT_DISTRIBUTION_POLICY
             or route.get('policy') != CURRENT_DISTRIBUTION_POLICY):
@@ -209,6 +212,9 @@ def assign_distribution(db, run_id, day=None, slots=None, proposal=None):
     from services.factory_makeup import authorized_makeup, authorized_owner_crosspost, authorized_owner_extra
     db.execute(update(FactoryRun).where(FactoryRun.id == run_id).values(heartbeat_at=FactoryRun.heartbeat_at))
     run = db.get(FactoryRun, run_id)
+    from services.factory_owner_workflow import is_owner_batch, assign
+    if is_owner_batch(run):
+        return assign(db, run, day or local_day())
     if not run or run.settings_snapshot.get('distribution_policy') != CURRENT_DISTRIBUTION_POLICY:
         raise ValueError('新增分发必须使用日常非论文6选4规则')
     items = db.query(FactoryItem).order_by(FactoryItem.run_id, FactoryItem.position, FactoryItem.id).all()

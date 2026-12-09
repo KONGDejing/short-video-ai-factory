@@ -41,8 +41,10 @@ def batch(db, key='daily'):
 
 def test_saved_policy_retains_watch_scope_and_replaces_daily_paper_plan():
     p=editorial_policy()
-    assert p['production']['daily_total']==7 and p['production']['douyin_daily_total']==4
-    assert p['production']['editor_daily_quotas']=={'producer':3,'producer2':2,'producer3':2}
+    assert p['production']['daily_total'] is None and p['production']['douyin_daily_total'] is None
+    assert p['production']['editor_daily_quotas'] == {}
+    assert p['owner_workflow']['preview_approval_required'] is True
+    assert p['owner_workflow']['same_master_platforms'] == ['douyin', 'kuaishou']
     assert p['production']['weekly_papers']['total']==0
     assert len(p['people'])==50 and Counter(x['region'] for x in p['people'])=={'海外':40,'国内':10}
     assert {'Geoffrey Hinton','Mark Zuckerberg','Lisa Su'} <= {x['name'] for x in p['people']}
@@ -299,7 +301,7 @@ def test_effective_prompts_do_not_reintroduce_retired_paper_specialist():
             assert old not in text, (role, old)
     for owner in OWNERS:
         assert not uses_paper_layout({'editor_id':owner})
-        assert AGENT_MAP[owner]['daily_quota']==DAILY_EDITOR_QUOTAS[owner]
+        assert AGENT_MAP[owner]['daily_quota'] is None
         assert '科技传播' in AGENT_MAP[owner]['role']
         assert '动态演示为主体' in INSTRUCTIONS[owner]
     assert uses_paper_layout({'editor_id':'producer', 'paper_document': {'id':'archived'}})

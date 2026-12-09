@@ -175,6 +175,8 @@ def _begin_publication(db, item_id, action, platform):
     require_automation(platform)
     from services.factory_service import get_config
     config = get_config(db)
+    from services.factory_owner_workflow import require_approval
+    require_approval(db, item, platform)
     if platform not in config.platforms:
         raise ValueError(f"{platform_name}已暂停短视频发布，不在当前发行计划中")
     if platform == 'xiaohongshu' and not config.auto_publish_xiaohongshu:
