@@ -75,13 +75,16 @@ def test_approved_same_item_can_crosspost_and_cleanup_waits_for_both(db, tmp_pat
 
 
 def test_scheduling_and_synthetic_daily_orders_stop(db, monkeypatch):
-    from services.factory_schedule import tick
+    from services.factory_schedule import tick, plan_slots
+    from models.factory import FactoryRelease
     from services.factory_management import sync_work_orders
     from services import factory_breaking_news
     cfg = db.get(FactoryConfig, 1)
     cfg.schedule_enabled = cfg.publish_enabled = cfg.production_on_release_clock = True
     db.commit()  # Even stale switches cannot override the explicit owner mode.
     assert tick(db, cfg)['production']['status'] == 'waiting_owner_request'
+    plan_slots(db, cfg, datetime.now(timezone.utc))
+    assert db.query(FactoryRelease).count() == 0
     assert factory_breaking_news.dispatch(db, cfg, datetime.now(timezone.utc)) is None
     assert factory_breaking_news.overview(db)['enabled'] is False
     sync_work_orders(db, {}, {}, datetime.now(timezone.utc))

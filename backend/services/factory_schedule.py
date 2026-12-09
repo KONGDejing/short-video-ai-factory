@@ -140,6 +140,8 @@ def _set_jitter(db, slot, config, now):
 
 def plan_slots(db, config, now):
     """Persist one draw per date/time; restart and polling never redraw it."""
+    if getattr(config, 'owner_request_only', False):
+        return
     if not 1 <= config.daily_target <= DAILY_TARGET or not 1 <= len(config.publish_times) <= 4:
         raise ValueError(f"每天制作最多{DAILY_OUTPUT}条，抖音最多4个发布时间")
     if (not config.platforms or len(config.platforms) != len(set(config.platforms))
