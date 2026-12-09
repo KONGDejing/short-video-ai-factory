@@ -8,6 +8,7 @@ from config import settings
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi import HTTPException
+from services.media_static import SeekableStaticFiles
 
 app = FastAPI(title="短视频 AI 内容工厂", version="0.2.0")
 
@@ -27,7 +28,7 @@ app.include_router(settings_router.router, prefix="/api/settings", tags=["settin
 app.include_router(factory.router, prefix="/api/factory", tags=["factory"])
 app.include_router(creator_platforms.router, prefix="/api/factory", tags=["creator-platforms"])
 
-app.mount("/storage", StaticFiles(directory=str(settings.STORAGE_DIR)), name="storage")
+app.mount("/storage", SeekableStaticFiles(directory=str(settings.STORAGE_DIR)), name="storage")
 
 
 @app.on_event("startup")
