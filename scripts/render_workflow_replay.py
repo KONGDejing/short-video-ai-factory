@@ -10,7 +10,9 @@ import argparse
 import contextlib
 import functools
 import http.server
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -90,6 +92,41 @@ def run(args):
                         page.evaluate('(t) => window.seekReplay(t)', min(at, duration-.1))
                         page.screenshot(path=str(args.workdir / f'replay-{at:05.1f}.png'))
                     print('Replay samples saved', flush=True)
+                    return
+                if args.frame_exact:
+                    # Save deterministic frames so a memory-pressure pause can
+                    # resume without recording the same segment from scratch.
+                    fingerprint = hashlib.sha256(b'workflow-frames-v1')
+                    for path in [bundle / 'manifest.json', bundle / 'index.html',
+                                 *[bundle / name for name in sorted(set(manifest['images'].values()))]]:
+                        fingerprint.update(path.read_bytes())
+                    frame_dir = args.workdir / 'exact-frame-cache' / fingerprint.hexdigest()[:20]
+                    frame_dir.mkdir(parents=True, exist_ok=True)
+                    for frame in range(math.ceil(duration * 30)):
+                        target = frame_dir / f'{frame:06d}.jpg'
+                        if not target.is_file():
+                            page.evaluate('(t) => window.seekReplay(t)',
+                                          min((frame + .25) / 30, duration - .001))
+                            temporary = target.with_suffix('.tmp')
+                            temporary.write_bytes(page.screenshot(type='jpeg', quality=95))
+                            temporary.replace(target)
+                        if frame % 90 == 0:
+                            ensure_memory_available()
+                            print(f'Rendering timeline {frame / 30:.0f}/{duration:.0f}s', flush=True)
+                    ensure_memory_available()
+                    candidate = work / 'exact-frames.mp4'
+                    with (args.workdir / 'final-encode.log').open('w') as log:
+                        subprocess.run(['ffmpeg', '-hide_banner', '-v', 'warning',
+                            '-framerate', '30', '-i', str(frame_dir / '%06d.jpg'),
+                            '-i', str(args.audio), '-map', '0:v:0', '-map', '1:a:0',
+                            '-t', str(duration), '-r', '30', '-c:v', 'libx264', '-preset', 'fast',
+                            '-crf', '18', '-threads', '4', '-pix_fmt', 'yuv420p',
+                            '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-y', str(candidate)],
+                            check=True, timeout=300, stderr=log)
+                    candidate.replace(args.output)
+                    shutil.rmtree(frame_dir)
+                    print(json.dumps({'output': str(args.output), 'duration': duration,
+                                      'frame_exact': True, 'published': False}), flush=True)
                     return
                 page.evaluate('window.seekReplay(0)')
                 raw = work / 'screen-capture.mp4'
@@ -173,6 +210,8 @@ if __name__ == '__main__':
     parser.add_argument('--capture-rate', type=float, default=.5,
                         help='Capture slower than playback for smoother CPU-rendered camera moves')
     parser.add_argument('--samples', action='store_true')
+    parser.add_argument('--frame-exact', action='store_true',
+                        help='Render every frame at its timeline timestamp instead of recording wall time')
     options = parser.parse_args()
     options.workdir.mkdir(parents=True, exist_ok=True)
     run(options)
