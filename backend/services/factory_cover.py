@@ -6,13 +6,11 @@ import re
 from services.factory_media import WIDTH, HEIGHT, _font, _wrap
 
 COVER_DESIGN_VERSION = 2
-FRAME_TITLE_VERSION = 3
+FRAME_TITLE_VERSION = 4
 
 
 def frame_title_layout(title, platform, *, caption_safe_area=False):
-    maximum_size = {'douyin': 100, 'kuaishou': 78, 'xiaohongshu': 70}[platform]
-    if platform == 'douyin' and caption_safe_area:
-        maximum_size = 84
+    maximum_size = {'douyin': 132, 'kuaishou': 132, 'xiaohongshu': 70}[platform]
     for size in range(maximum_size, 47, -2):
         font = _font(size, bold=True)
         lines = _wrap(title, font, 800)
@@ -60,9 +58,9 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
         raise ValueError("首帧缺少视频标题")
     size, lines = frame_title_layout(title, platform, caption_safe_area=caption_safe_area)
     font = _font(size, bold=True)
-    top, bottom = (330, 650) if platform == 'douyin' else (380, 650)
+    top, bottom = (330, 680) if platform in {'douyin', 'kuaishou'} else (380, 650)
     if platform == 'douyin' and caption_safe_area:
-        top, bottom = 220, 440
+        top, bottom = 220, 540
     if platform == "xiaohongshu":
         backdrop = (19, 19, 41, 242) if cyberpunk else (255, 252, 249, 244)
         draw.rounded_rectangle((56, top, 944, bottom), radius=24, fill=backdrop)
@@ -88,7 +86,7 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
         color = "#ffd45a" if platform in {'douyin', 'kuaishou'} and n == len(lines) - 1 else fill
         if cyberpunk and n == len(lines) - 1:
             color = '#66edff'
-        if platform == 'douyin':
+        if platform in {'douyin', 'kuaishou'}:
             # Center visible glyphs, including outlines. Font advance alone
             # leaves a line ending in punctuation visibly off-center.
             glyph = Image.new('RGBA', (WIDTH, size + 80))
@@ -109,7 +107,7 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
             "overlay_path": str(overlay_path), "source_frame_sha256": hashlib.sha256(frame_path.read_bytes()).hexdigest(),
             "text_rendered": title, "font_size": size, "lines": lines,
             "title_position": "upper_middle",
-            "title_alignment": "center" if platform == 'douyin' else "left",
+            "title_alignment": "center" if platform in {'douyin', 'kuaishou'} else "left",
             "headline_palette": "cyberpunk" if cyberpunk else "standard",
             'caption_safe_area_version': 1 if caption_safe_area else 0,
             "title_bounds_normalized": [56 / WIDTH, top / HEIGHT, 944 / WIDTH, bottom / HEIGHT]}

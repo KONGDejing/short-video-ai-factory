@@ -23,4 +23,6 @@ def platform_style(platform, *, shared=False):
         style = {**deepcopy(PLATFORM_STYLES['douyin']), 'platform': platform, 'name': style['name']}
     if style:
         style['opening_brief'] += ' 封面大标题放中上部，避开底部文案及右侧按钮，保持大字号和清晰对比；不能把主标题放在底部。'
+        if platform in {'douyin', 'kuaishou'}:
+            style['opening_brief'] += ' 字号与可读性对标《打开我们的AI内容工厂》封面：主标题居中、最多两行，1080宽画布优先使用132像素粗体；标题太长先精简封面措辞，不能靠不断缩字塞入。导出后按手机缩略图检查。'
     return style
