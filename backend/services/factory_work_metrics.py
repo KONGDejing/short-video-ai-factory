@@ -8,8 +8,10 @@ from models.factory import FactoryItem, FactoryPublication, FactoryWorkMetricsSn
 from services import factory_work_metrics_sources as sources
 
 
-PLATFORMS = ('douyin', 'kuaishou', 'xiaohongshu')
-INTERVAL = timedelta(minutes=30)
+from services.factory_platform_policy import ANALYTICS_PLATFORMS, ANALYTICS_INTERVAL_DAYS
+
+PLATFORMS = ANALYTICS_PLATFORMS
+INTERVAL = timedelta(days=ANALYTICS_INTERVAL_DAYS)
 COMPARISON_DAYS = 14
 TOPICS = {
     '重大人事与公司决策': r'复职|回归|拍板|离职|卸任|任命|董事会|并购|收购|合并|重组|诉讼|调查|reinstat|acquisition|\bCEO\b',
@@ -59,6 +61,7 @@ def match_works(db, platform, works, now):
         for package in item.packages or []:
             if package.get('platform') == platform:
                 titles.update((package.get('title'), package.get('caption')))
+                titles.add(' '.join(filter(None, (package.get('title'), package.get('caption')))))
         try:
             submitted = _utc((job.result or {}).get('updated_at') or '')
         except (ValueError, AttributeError):
@@ -151,19 +154,18 @@ def overview(db):
     for platform in PLATFORMS:
         latest = _latest(db, platform)
         good = _latest(db, platform, connected=True)
-        if not sources.credentials(platform):
-            status = 'awaiting_authorization' if platform in sources.FIELDS else 'not_connected'
-        elif not latest:
+        if not latest:
             status = 'waiting'
-        elif good and (latest.status != 'connected' or good.collected_at < _naive(now - 4 * INTERVAL)):
+        elif good and (latest.status != 'connected' or good.collected_at < _naive(now - INTERVAL)):
             status = 'stale'
         else:
             status = latest.status
         result.append({'platform': platform, 'status': status,
                        'collected_at': good.collected_at.replace(tzinfo=timezone.utc).isoformat() if good else None,
+                       'message': latest.data.get('message', '') if latest else '随每3天官方后台核对更新',
                        'works': sorted(good.data.get('works', []), key=lambda w: w['published_at'], reverse=True)[:10] if good else [],
                        'preferred_topics': recommend_topics(db, platform, now)})
     feedback = db.query(FactoryWorkOrder).filter_by(kind='editorial_feedback').order_by(
         FactoryWorkOrder.created_at.desc()).limit(5).all()
-    return {'platforms': result, 'refresh_minutes': 30,
+    return {'platforms': result, 'refresh_days': ANALYTICS_INTERVAL_DAYS,
             'owner_observations': [order.evidence for order in feedback]}

@@ -6,10 +6,11 @@ import re
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from models.factory import FactoryAnalyticsSnapshot
-from services.factory_platform_policy import analytics_enabled, analytics_state
+from models.factory import FactoryAnalyticsSnapshot, FactoryPublication, FactoryWorkMetricsSnapshot
+from services.factory_platform_policy import analytics_enabled, analytics_state, ANALYTICS_PLATFORMS, ANALYTICS_INTERVAL_DAYS
 
 ROOT = Path(__file__).resolve().parents[2]
+REVIEW_INTERVAL = timedelta(days=ANALYTICS_INTERVAL_DAYS)
 PORTALS = {
     "xiaohongshu": ("https://creator.xiaohongshu.com/new/home", ".runtime/xiaohongshu-session/DevToolsActivePort"),
     "douyin": ("https://creator.douyin.com/creator-micro/home", ".runtime/creator-connectors/douyin/profile/DevToolsActivePort"),
@@ -119,6 +120,7 @@ def capture(platform):
                 "automation_enabled": False, "automation": policy, "historical_data_retained": True}
     from playwright.sync_api import sync_playwright
     from services.factory_resources import ensure_memory_available
+    from services.factory_dashboard_metrics import WORK_PAGES, WORK_PATHS, normalize_works
     ensure_memory_available()
     if platform not in PORTALS:
         return {"status": "not_connected", "message": "B站数据尚未接入；短视频发行已暂停，未以0代替缺失数据。"}
@@ -127,6 +129,7 @@ def capture(platform):
     if not port.isdigit():
         raise ValueError("浏览器连接不可用")
     responses = {}
+    work_payload = {}
     with sync_playwright() as pw:
         browser = pw.chromium.connect_over_cdp("http://127.0.0.1:" + port, timeout=10000)
         page = browser.contexts[0].new_page()
@@ -141,6 +144,14 @@ def capture(platform):
                         responses[label] = value
                 except Exception:
                     pass
+            if (address.path == WORK_PATHS.get(platform) and address.hostname == expected_host
+                    and response.status == 200):
+                try:
+                    value = response.json()
+                    if isinstance(value, dict):
+                        work_payload.update(value)
+                except Exception:
+                    pass
         try:
             page.on("response", observe)
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -149,8 +160,21 @@ def capture(platform):
                 if len(responses) == 2:
                     break
             body = page.locator("body").inner_text()
-            value = normalize(platform, responses, body)
-            return {"status": "connected", **value}
+            try:
+                value = {"status": "connected", **normalize(platform, responses, body)}
+            except ValueError:
+                value = {"status": "unavailable", "message": "官方账号统计未返回，保留上次数据"}
+            # One bounded visit per review; never crawl pages or retry logins.
+            try:
+                page.goto(WORK_PAGES[platform], wait_until="domcontentloaded", timeout=30000)
+                for _ in range(30):
+                    if work_payload:
+                        break
+                    page.wait_for_timeout(500)
+                value['work_review'] = {'status': 'connected', 'works': normalize_works(platform, work_payload)}
+            except Exception:
+                value['work_review'] = {'status': 'unavailable', 'message': '官方作品统计未返回，保留上次数据'}
+            return value
         finally:
             page.close()
 
@@ -165,9 +189,67 @@ def save_snapshot(db, platform, data):
     return snapshot
 
 
+def save_review(db, platform, data, *, attempt=None, collected_at=None):
+    """Save normalized official observations, never raw account responses."""
+    if not analytics_enabled(platform):
+        raise ValueError('该平台未启用定期核对')
+    from services.factory_work_metrics import match_works
+    observed = collected_at or datetime.now(timezone.utc)
+    if observed.tzinfo is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    account = {k: v for k, v in data.items() if k != 'work_review'}
+    account['source'] = 'official_dashboard_review'
+    row = attempt or FactoryAnalyticsSnapshot(platform=platform)
+    row.status, row.data, row.collected_at = account['status'], account, observed.replace(tzinfo=None)
+    db.add(row)
+    work = data.get('work_review') or {'status': 'unavailable', 'message': '本轮未取得作品统计'}
+    work_data = {'source': 'official_dashboard_review', 'message': work.get('message', '')}
+    if work['status'] == 'connected':
+        work_data.update(works=match_works(db, platform, work['works'], observed), platform_returned=len(work['works']))
+    db.add(FactoryWorkMetricsSnapshot(platform=platform, status=work['status'], data=work_data,
+                                     collected_at=observed.replace(tzinfo=None)))
+    db.commit()
+    return row
+
+
+def collect_due(db, now=None):
+    """Reserve each attempt durably so restarts and failures cannot cause polling."""
+    import json
+    from services.factory_resources import memory_state
+    marker = ROOT / '.runtime/migration-restored.json'
+    if marker.exists():
+        try:
+            if json.loads(marker.read_text()).get('mode') != 'production':
+                return
+        except (ValueError, OSError):
+            return
+    now = now or datetime.now(timezone.utc)
+    instant = now.astimezone(timezone.utc).replace(tzinfo=None)
+    for platform in ANALYTICS_PLATFORMS:
+        if not analytics_enabled(platform):
+            continue
+        latest = db.query(FactoryAnalyticsSnapshot).filter_by(platform=platform).order_by(
+            FactoryAnalyticsSnapshot.collected_at.desc(), FactoryAnalyticsSnapshot.id.desc()).first()
+        if latest and latest.collected_at + REVIEW_INTERVAL > instant:
+            continue
+        if memory_state()['blocked'] or db.query(FactoryPublication).filter(
+                FactoryPublication.platform == platform,
+                FactoryPublication.status.in_(['queued', 'running', 'preparing', 'publishing'])).first():
+            continue
+        attempt = FactoryAnalyticsSnapshot(platform=platform, status='checking', collected_at=instant,
+            data={'message': '本轮官方后台核对已开始；即使中断也不高频重试'})
+        db.add(attempt)
+        db.commit()
+        try:
+            data = capture(platform)
+        except Exception:
+            data = {'status': 'unavailable', 'message': '本轮核对未完成，请检查登录或网络；保留上次数据，3天后再核对'}
+        save_review(db, platform, data, attempt=attempt, collected_at=now)
+
+
 def overview(db):
     platforms = []
-    for platform in ("douyin", "xiaohongshu", "kuaishou", "bilibili"):
+    for platform in ANALYTICS_PLATFORMS:
         latest = db.query(FactoryAnalyticsSnapshot).filter_by(platform=platform).order_by(FactoryAnalyticsSnapshot.id.desc()).first()
         good = db.query(FactoryAnalyticsSnapshot).filter_by(platform=platform, status="connected").order_by(FactoryAnalyticsSnapshot.id.desc()).first()
         data = dict(good.data) if good else {"metrics": dict.fromkeys(METRICS), "period": {}}
@@ -178,10 +260,12 @@ def overview(db):
                 "message": policy["reason"] + " 自动采集已停止；以下仅保留历史数据及原采集时间。",
                 "collected_at": good.collected_at.replace(tzinfo=timezone.utc).isoformat() if good else None})
             continue
-        stale = bool(good and (datetime.utcnow() - good.collected_at > timedelta(hours=2) or latest.status != "connected"))
+        stale = bool(good and (datetime.utcnow() - good.collected_at > REVIEW_INTERVAL or latest.status != "connected"))
         platforms.append({**data, "platform": platform, "status": "stale" if stale else latest.status if latest else "not_connected",
                           "message": latest.data.get("message", "") if latest else "等待首次官方数据采集",
+                          "last_attempt_at": latest.collected_at.replace(tzinfo=timezone.utc).isoformat() if latest else None,
+                          "next_check_at": (latest.collected_at.replace(tzinfo=timezone.utc) + REVIEW_INTERVAL).isoformat() if latest else None,
                           "collected_at": good.collected_at.replace(tzinfo=timezone.utc).isoformat() if good else None})
     from services.factory_work_metrics import overview as work_metrics_overview
-    return {"platforms": platforms, "metric_labels": METRICS, "refresh_minutes": 30,
+    return {"platforms": platforms, "metric_labels": METRICS, "refresh_days": ANALYTICS_INTERVAL_DAYS,
             'work_metrics': work_metrics_overview(db)}

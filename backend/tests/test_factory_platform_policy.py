@@ -20,7 +20,7 @@ from services import xiaohongshu_connector as connector
 from services.factory_platform_policy import AutomationDisabled, automation_enabled, automation_state, require_automation
 
 
-def test_all_three_uploads_are_authorized_but_account_analytics_stays_manual():
+def test_uploads_and_low_frequency_analytics_have_separate_scopes():
     from services.factory_platform_policy import analytics_enabled
     assert automation_enabled(" DOUYIN ")
     assert automation_state("douyin")["mode"] == "automated"
@@ -29,7 +29,8 @@ def test_all_three_uploads_are_authorized_but_account_analytics_stays_manual():
         require_automation(platform)
     assert automation_enabled(" KUAISHOU ")
     assert "AI制作" in automation_state("douyin")["reason"]
-    assert not any(analytics_enabled(p) for p in ["douyin", "kuaishou", "xiaohongshu", "bilibili"])
+    assert all(analytics_enabled(p) for p in ["douyin", "kuaishou"])
+    assert not any(analytics_enabled(p) for p in ["xiaohongshu", "bilibili"])
 
 
 def test_failed_beijing_transport_falls_back_without_revoking_owner_scope(tmp_path, monkeypatch):
@@ -142,20 +143,22 @@ def sessions():
     engine.dispose()
 
 
-def test_settings_enable_seven_originals_and_three_platforms(sessions):
+def test_owner_request_mode_does_not_enable_old_daily_quota(sessions):
+    from fastapi import HTTPException
     from routers.factory import SettingsUpdate, update_settings
     with sessions() as db:
-        result = update_settings(SettingsUpdate(daily_target=7, publish_enabled=True,
-                                                 auto_publish_xiaohongshu=True), db)
-        assert result['publish_enabled'] and result['auto_publish_xiaohongshu']
-        assert result['platform_daily_limits'] == {'douyin': 4, 'kuaishou': 2, 'xiaohongshu': 1}
-        assert all(p['enabled'] for p in result['platform_automation'].values())
+        with pytest.raises(HTTPException) as error:
+            update_settings(SettingsUpdate(daily_target=7, publish_enabled=True,
+                                           auto_publish_xiaohongshu=True), db)
+        assert error.value.status_code == 409
 
 
 
-@pytest.mark.parametrize("platform", ["douyin", "xiaohongshu", "kuaishou", "bilibili"])
+
+@pytest.mark.parametrize("platform", ["douyin", "kuaishou"])
 def test_manual_analytics_never_imports_browser_or_overwrites_historical_metrics(sessions, monkeypatch, platform):
     monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    monkeypatch.setattr(analytics, "analytics_enabled", lambda platform: False)
     with sessions() as db:
         old = FactoryAnalyticsSnapshot(platform=platform, status="connected", collected_at=datetime.utcnow()-timedelta(days=2),
             data={"status": "connected", "metrics": {"followers": 17, "views": 101}, "period": {"label": "historical fixture"}})
@@ -178,6 +181,7 @@ def test_operations_loop_skips_all_account_capture_and_snapshots(sessions, tmp_p
     monkeypatch.setattr(operations, "SessionLocal", sessions)
     monkeypatch.setattr(operations, "PRIVATE", tmp_path)
     monkeypatch.setattr(operations, "patrol", lambda db: None)
+    monkeypatch.setattr(analytics, "analytics_enabled", lambda platform: False)
     monkeypatch.setattr(operations, "memory_state", lambda: {"blocked": False})
     capture = Mock(return_value={"status": "connected"})
     save = Mock()
@@ -204,7 +208,7 @@ def test_factoryctl_never_starts_accounts_but_can_stop_or_report_legacy_units(mo
     args = command.call_args.args
     for unit in control.LEGACY_UNITS:
         assert (unit in args) is (action in {"stop", "status"})
-    assert len(control.UNITS) == 5 and len(control.LEGACY_UNITS) == 4
+    assert len(control.UNITS) == 6 and len(control.LEGACY_UNITS) == 4
     assert 'short-video-ai-factory-references.service' in control.UNITS
     assert "short-video-ai-factory-api.service" in args
 

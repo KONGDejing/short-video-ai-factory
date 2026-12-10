@@ -1,5 +1,5 @@
 const NAMES = { douyin: '抖音', xiaohongshu: '小红书', kuaishou: '快手', bilibili: '哔哩哔哩' }
-const LABELS = { connected: '已取得官方数据', stale: '上次数据 · 待刷新', unavailable: '采集未完成', not_connected: '未接入' }
+const LABELS = { connected: '已取得官方数据', stale: '上次数据 · 待刷新', unavailable: '采集未完成', not_connected: '未接入', checking: '核对中', manual: '暂停自动核对' }
 const WORK_STATUS = { ...LABELS, awaiting_authorization: '待接入授权凭证', waiting: '等待首次采集' }
 const EMPLOYEES = { director: '老周', researcher: '小探', researcher3: '小探3', writer: '小文', producer: '小影', producer2: '小影2', producer3: '小影3', reviewer: '小审', publisher: '小麦', analyst: '小数', engineer: '小修' }
 const TASK_STATUS = { pending: '待执行', in_progress: '执行中', completed: '已验收', blocked: '受阻 · 待处理', expired: '已过时效', missed: '未达成 · 待跟进', waiting_input: '等待外部输入', not_applicable: '暂无验收对象', authorized: '已授权', queued: '已排队', testing: '验证中', awaiting_clean_checkout: '等待工作区空闲', awaiting_deployment: '已推送 · 等待刷新服务' }
@@ -25,22 +25,24 @@ export default function FactoryOperations({ analytics, operations, library }) {
   return <>
     {library?.assets?.length > 0 && <details className="rounded-2xl border border-white/[0.08] bg-[#0e1621] p-5"><summary className="cursor-pointer text-sm font-semibold text-slate-200">小影 · 素材库：{library.videos} 段视频 / {library.source_pages} 个来源</summary><p className="mt-3 text-xs leading-6 text-slate-500">按已核对的时间窗使用，保留原始出处。复用记录用于检查重复画面，不代表新实验或新事件。</p><div className="mt-4 grid gap-3 md:grid-cols-2">{library.assets.map(a => <details key={a.id} className="rounded-xl border border-white/[0.06] p-3"><summary className="cursor-pointer text-xs leading-6 text-slate-300">{a.description}</summary><p className="mt-2 text-xs leading-6 text-slate-500">可用区间：{a.clips.map(c => `${Number(c.start).toFixed(1)}–${Number(c.end).toFixed(1)}秒`).join('、')}<br />用于 {a.usage_count} 条成片 · 最近使用 {time(a.last_used_at)}</p><video className="mt-3 max-h-56 w-full rounded-lg bg-black" controls preload="none" src={a.preview_url} /><a href={a.source_url} target="_blank" rel="noreferrer" className="mt-2 block text-xs text-sky-300">原始来源 ↗</a><p className="mt-2 text-[11px] leading-5 text-slate-600">{a.rights_note}</p></details>)}</div></details>}
     {analytics && <section className="rounded-2xl border border-sky-300/15 bg-[#0e1621] p-5">
-      <h3 className="text-lg font-semibold text-slate-100">小数 · 四平台运营看板</h3>
-      <p className="mt-2 text-xs leading-6 text-slate-400">只展示用户提供的官方统计或留存历史数据，不自动访问账号后台。当前粉丝对应记录时点，其余指标按各列周期；缺失数据不会填0。</p>
-      <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[680px] text-left text-xs"><thead><tr><th className="p-3 text-slate-500">指标</th>{analytics.platforms.map(p => <th key={p.platform} className="p-3 align-top font-normal"><p className="font-semibold text-slate-200">{NAMES[p.platform]}</p><p className={`mt-2 ${p.status === 'connected' ? 'text-emerald-300' : 'text-amber-300'}`}>{LABELS[p.status] || p.status}</p><p className="mt-2 text-slate-500">{p.period?.start ? `${p.period.start} — ${p.period.end}` : '统计周期未取得'}</p></th>)}</tr></thead>
+      <h3 className="text-lg font-semibold text-slate-100">小数 · 抖音与快手运营看板</h3>
+      <p className="mt-2 text-xs leading-6 text-slate-400">每3天打开官方后台核对一次，其他时间不采集。当前粉丝对应核对时点，近7日数据按平台统计周期；缺失数据不会填0。</p>
+      <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[680px] text-left text-xs"><thead><tr><th className="p-3 text-slate-500">指标</th>{analytics.platforms.map(p => <th key={p.platform} className="p-3 align-top font-normal"><p className="font-semibold text-slate-200">{NAMES[p.platform]}</p><p className={`mt-2 ${p.status === 'connected' ? 'text-emerald-300' : 'text-amber-300'}`}>{LABELS[p.status] || p.status}</p><p className="mt-2 text-slate-500">{p.period?.start ? `${p.period.start} — ${p.period.end}` : '统计周期未取得'}</p>{p.message && <p className="mt-2 max-w-xs text-amber-200">{p.message}</p>}</th>)}</tr></thead>
         <tbody>{fields.map(([key, label, unit]) => <tr key={key} className="border-t border-white/[0.05]"><th className="p-3 font-normal text-slate-400">{label}</th>{analytics.platforms.map(p => <td key={p.platform} className={`p-3 tabular-nums ${p.metrics?.[key] == null ? 'text-slate-600' : 'text-slate-100'}`}>{fmt(p.metrics?.[key])}{p.metrics?.[key] != null && unit}</td>)}</tr>)}
           <tr className="border-t border-white/[0.05]"><th className="p-3 font-normal text-slate-400">最近采集</th>{analytics.platforms.map(p => <td key={p.platform} className="p-3 text-slate-500">{time(p.collected_at)}{p.sources?.[0] && <a href={p.sources[0]} target="_blank" rel="noreferrer" className="mt-1 block text-sky-300">查看官方后台 ↗</a>}</td>)}</tr>
+        <tr className="border-t border-white/[0.05]"><th className="p-3 font-normal text-slate-400">下次核对</th>{analytics.platforms.map(p => <td key={p.platform} className="p-3 text-slate-500">{time(p.next_check_at)}</td>)}</tr>
         </tbody></table></div>
-      <p className="mt-4 text-xs leading-6 text-slate-500">关注转化率仅显示平台明确提供的指标；不会用“净增粉丝÷播放量”替代。账号数据包含历史作品，不能直接归因于今天的新视频。B站单独安排每周2条6–10分钟专题。</p>
+      <p className="mt-4 text-xs leading-6 text-slate-500">关注转化率仅显示平台明确提供的指标；不会用“净增粉丝÷播放量”替代。账号数据包含历史作品，不能直接归因于今天的新视频。作品吸粉仅显示官方逐条归因；账号净增粉丝不能当作单条作品吸粉。</p>
       {analytics.work_metrics && <div className="mt-5 border-t border-white/[0.08] pt-5">
         <h4 className="text-sm font-semibold text-slate-200">作品表现与选题调整</h4>
-        <p className="mt-2 text-xs leading-6 text-slate-400">授权后每{analytics.work_metrics.refresh_minutes}分钟采集。选题参考近14天同平台作品最接近发布后24小时的播放量。</p>
-        <div className="mt-3 grid gap-3 lg:grid-cols-3">{analytics.work_metrics.platforms.map(p => <div key={p.platform} className="rounded-lg bg-white/[0.03] p-3 text-xs">
+        <p className="mt-2 text-xs leading-6 text-slate-400">每{analytics.work_metrics.refresh_days}天随账号核对更新一次。选题参考近14天同平台作品最接近发布后24小时的播放量。</p>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">{analytics.work_metrics.platforms.map(p => <div key={p.platform} className="rounded-lg bg-white/[0.03] p-3 text-xs">
           <h5 className="font-semibold text-slate-200">{NAMES[p.platform]} <span className={p.status === 'connected' ? 'text-emerald-300' : 'text-amber-300'}>· {WORK_STATUS[p.status]}</span></h5>
           {p.collected_at && <p className="mt-2 text-slate-400">最近采集 {time(p.collected_at)}</p>}
+          {p.message && <p className="mt-2 text-amber-200">{p.message}</p>}
           {p.status === 'connected' && !p.works.length && <p className="mt-2 text-slate-500">本次暂无匹配到工厂发布记录的作品。</p>}
           {p.preferred_topics.length > 0 ? p.preferred_topics.map(t => <p key={t.topic} className="mt-2 leading-5 text-sky-200">优先 {t.topic} · {t.sample_count} 条 · 播放中位数 {fmt(t.median_views)}，对照 {fmt(t.comparison_median_views)}</p>) : <p className="mt-2 text-slate-500">暂无足够的同龄作品样本</p>}
-          {p.works.length > 0 && <ul className="mt-3 space-y-2">{p.works.map(w => <li key={w.item_id} className="flex justify-between gap-2 text-slate-300"><span>{w.title}</span><span className="shrink-0 tabular-nums">{fmt(w.views)} 播放</span></li>)}</ul>}
+          {p.works.length > 0 && <ul className="mt-3 space-y-2">{p.works.map(w => <li key={w.item_id} className="border-t border-white/[0.05] pt-2 text-slate-300"><p>{w.title}</p><p className="mt-1 tabular-nums text-slate-400">{fmt(w.views)} 播放 · {fmt(w.likes)} 赞 · {fmt(w.comments)} 评论</p><p className="mt-1 text-slate-400">作品吸粉：{w.new_followers == null ? '平台未返回' : `${fmt(w.new_followers)} 人`}</p></li>)}</ul>}
         </div>)}</div>
         {analytics.work_metrics.owner_observations.map(o => <p key={`${o.platform}-${o.observed_at}`} className="mt-3 text-xs leading-6 text-slate-400">{time(o.observed_at)} · {NAMES[o.platform]} · 用户观察 · {o.summary}</p>)}
       </div>}

@@ -16,6 +16,9 @@ class AutomationDisabled(ValueError):
 from services.factory_release_plan import PLATFORM_LIMITS
 
 AUTOMATED_PLATFORMS = frozenset(PLATFORM_LIMITS)
+# Owner-approved analytics scope and cadence, independent of publication quotas.
+ANALYTICS_PLATFORMS = ('douyin', 'kuaishou')
+ANALYTICS_INTERVAL_DAYS = 3
 
 
 def automation_enabled(platform):
@@ -38,13 +41,15 @@ def effective_automation_enabled(platform):
 
 
 def analytics_enabled(platform):
-    # Restoring upload authorization does not turn on background account browsing.
-    return False
+    return str(platform).strip().lower() in ANALYTICS_PLATFORMS
 
 
 def analytics_state(platform):
-    return {"platform": str(platform).strip().lower(), "mode": "manual", "enabled": False,
-            "reason": "账号数据自动采集保持关闭；由本人提供官方数据，历史统计及采集时间保留。"}
+    enabled = analytics_enabled(platform)
+    return {"platform": str(platform).strip().lower(), "mode": "periodic_review" if enabled else "manual",
+            "enabled": enabled, "interval_days": ANALYTICS_INTERVAL_DAYS,
+            "reason": ("每3天打开官方后台核对一次，其他时间不采集；失败也不高频重试。" if enabled else
+                       "账号数据自动采集保持关闭；由本人提供官方数据，历史统计及采集时间保留。")}
 
 
 def automation_state(platform, *, limits=PLATFORM_LIMITS):

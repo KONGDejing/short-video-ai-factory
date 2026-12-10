@@ -27,7 +27,7 @@ ASSIGNMENTS = {
     "producer3": "独立完成分配的视频，重点打磨热点故事与剪辑节奏，核对事件画面和口播",
     "reviewer": "核查事实与观点边界、画面证据、完整口播和实际成片时长",
     "publisher": "按当前启用排期提交抖音4条、快手3条，核对AI声明和平台回执",
-    "analyst": "轮询已授权的作品数据，按各平台同龄作品播放比较题材，每轮向老周提供选题依据",
+    "analyst": "每3天核对一次抖音、快手官方后台，其他时间不采集；区分账号增长与作品吸粉，向老周提供选题依据",
     "engineer": "修复真实程序故障；复现、修改、测试、独立复核、推送和服务验证，保留完整处理证据",
 }
 
@@ -185,22 +185,7 @@ def serve():
             try:
                 with SessionLocal() as db:
                     patrol(db)
-                    if not memory_state()['blocked']:
-                        factory_work_metrics.collect_due(db)
-                    for platform in ("douyin", "xiaohongshu", "kuaishou", "bilibili"):
-                        if not analytics_enabled(platform):
-                            continue
-                        last = db.query(FactoryAnalyticsSnapshot).filter_by(platform=platform).order_by(FactoryAnalyticsSnapshot.id.desc()).first()
-                        if last and datetime.utcnow() - last.collected_at < timedelta(minutes=30):
-                            continue
-                        if memory_state()["blocked"]:
-                            break
-                        try:
-                            data = factory_analytics.capture(platform)
-                        except Exception as exc:
-                            data = {"status": "unavailable", "message": f"官方数据采集未完成（{type(exc).__name__}），保留上次数据并标记过期"}
-                        factory_analytics.save_snapshot(db, platform, data)
-                        patrol(db)
+                    factory_analytics.collect_due(db)
             except Exception as exc:
                 logging.exception("Director patrol failed; retained last state")
                 try:
