@@ -158,6 +158,94 @@ class Adapter(SubmissionWatch, BaseAdapter):
             control.click(timeout=5000)
             self.page.wait_for_timeout(300)
 
+    def _cover_preview(self):
+        return self.visible([
+            self.page.locator('[class*="default-cover"] img'),
+            self.page.locator('[class*="cover-preview"] img'),
+        ])
+
+    def _observe_cover_upload(self, response):
+        address = urlsplit(response.url)
+        paths = {
+            '/rest/cp/works/v2/video/pc/upload/cover/upload',
+            '/rest/cp/works/v4/video/pc/cover/edit/cover/upload',
+        }
+        if (address.scheme != 'https' or address.hostname != self.portal_host
+                or address.path not in paths or response.status != 200
+                or response.request.method != 'POST'):
+            return
+        try:
+            value = response.json()
+        except Exception:
+            return
+        if not isinstance(value, dict) or type(value.get('result')) is not int:
+            return
+        data = value.get('data')
+        if (value['result'] == 1 and isinstance(data, dict)
+                and isinstance(data.get('coverKey'), str) and data['coverKey']):
+            # Do not retain the signed CDN URL or private storage key.
+            self._cover_upload_received = True
+
+    def set_cover(self, payload):
+        from services.factory_branding import file_sha256
+        import hashlib
+
+        self._verified_cover = None
+        if not payload.get('cover_path'):
+            return None
+        path = Path(payload['cover_path'])
+        digest = file_sha256(path)
+        before = self._cover_preview()
+        old_src = before.get_attribute('src') if before is not None else None
+        self._cover_upload_received = False
+        self.page.on('response', self._observe_cover_upload)
+        try:
+            entry = self.visible([self.page.locator('[class*="cover-full-editor"]')])
+            if entry is not None:
+                entry.click()
+            tab = self.visible([self.page.get_by_text('上传封面', exact=True)])
+            if tab is not None:
+                tab.click()
+            self.page.locator('input[type=file][accept*="image"]').set_input_files(str(path))
+            self.page.wait_for_timeout(500)
+            confirm = self.visible([self.page.get_by_role('button', name='确认', exact=True)])
+            if confirm is not None:
+                confirm.click()
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline:
+                preview = self._cover_preview()
+                src = preview.get_attribute('src') if preview is not None else None
+                if (self._cover_upload_received and src and src != old_src
+                        and preview.evaluate('img=>img.complete && img.naturalWidth>0')):
+                    self._verified_cover = {
+                        'status': 'applied', 'item_id': payload['item_id'],
+                        'file_sha256': digest,
+                        'preview_sha256': hashlib.sha256(src.encode()).hexdigest(),
+                        'method': 'official_upload_receipt_and_changed_loaded_editor_preview',
+                    }
+                    return dict(self._verified_cover)
+                self.page.wait_for_timeout(250)
+        finally:
+            self.page.remove_listener('response', self._observe_cover_upload)
+        raise ValueError('快手封面尚未在官方编辑器中应用成功，未点击发布')
+
+    def require_cover(self, payload):
+        from services.factory_branding import file_sha256
+        import hashlib
+
+        if not payload.get('cover_path'):
+            return
+        evidence = getattr(self, '_verified_cover', None)
+        if (not evidence or evidence.get('status') != 'applied'
+                or evidence.get('item_id') != payload['item_id']
+                or evidence.get('file_sha256') != file_sha256(payload['cover_path'])):
+            raise ValueError('快手定稿封面缺少本条作品的应用证据，未点击发布')
+        preview = self._cover_preview()
+        src = preview.get_attribute('src') if preview is not None else None
+        if (not src or hashlib.sha256(src.encode()).hexdigest() != evidence['preview_sha256']
+                or not preview.evaluate('img=>img.complete && img.naturalWidth>0')):
+            raise ValueError('快手封面预览已变化或尚未加载，未点击发布')
+
     def _observe_upload_finish(self, response):
         address = urlsplit(response.url)
         if (address.scheme != "https" or address.hostname != self.portal_host
@@ -352,13 +440,11 @@ class Adapter(SubmissionWatch, BaseAdapter):
         editor.fill(caption.strip())
         self.page.get_by_text("为作品添加补充说明", exact=True).locator("..").locator("input").click()
         self.page.locator(".ant-select-item-option").filter(has_text="内容为AI生成").click()
-        if payload.get("cover_path"):
-            self.page.locator('input[type=file][accept*="image"]').set_input_files(payload["cover_path"])
-            self.page.wait_for_timeout(1500)
+        cover = self.set_cover(payload)
         location = self.set_publication_location(payload)
         self.publication_control(payload, payload)
         return {"status": "prepared", "uploaded": True, "upload_evidence": receipt, "ai_disclosure": "内容为AI生成",
-                "location_evidence": location,
+                "location_evidence": location, "cover_evidence": cover,
                 "message": "视频、文案、封面及AI声明已准备，等待定时提交"}
 
     def publication_control(self, payload, prepared):
@@ -370,6 +456,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
                 or address.path != "/article/publish/video"):
             raise ValueError("当前不是这条作品的官方发布表单，未点击提交")
         self.require_publication_location(prepared)
+        self.require_cover(prepared)
         if not self.page.locator('[contenteditable=true]').inner_text().startswith(prepared["title"]):
             raise ValueError("发布表单的文案与已准备作品不一致")
         if self.visible([self.page.locator(".ant-select-selection-item").filter(has_text="内容为AI生成")]) is None:
