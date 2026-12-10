@@ -88,3 +88,25 @@ def test_unreadable_pixels_never_become_cover_evidence(value):
     preview.evaluate.return_value = value
     with pytest.raises(ValueError, match='图像尚未加载'):
         Adapter._cover_pixels_digest(preview)
+
+
+def test_form_upload_does_not_open_the_separate_frame_selection_modal(tmp_path):
+    client = object.__new__(Adapter)
+    client.page = Mock()
+    client.visible = Mock()
+    old, new = Mock(), Mock()
+    old.get_attribute.return_value = 'old-cover'
+    new.get_attribute.return_value = 'blob:applied-cover'
+    new.evaluate.return_value = True
+    client._cover_preview = Mock(side_effect=[old, new])
+    client._cover_pixels_digest = Mock(return_value='1080x1920:' + 'a' * 64)
+    path = tmp_path / 'cover.png'
+    path.write_bytes(b'cover fixture')
+    client.page.locator.return_value.set_input_files.side_effect = (
+        lambda _: client._observe_cover_upload(response()))
+    result = client.set_cover({'item_id': 'a', 'cover_path': str(path)})
+    assert result['status'] == 'applied'
+    client.page.locator.assert_called_once_with('input[type=file][accept*="image"]')
+    client.page.get_by_role.assert_not_called()
+    client.page.get_by_text.assert_not_called()
+    client.visible.assert_not_called()

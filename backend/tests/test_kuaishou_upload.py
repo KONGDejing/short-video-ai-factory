@@ -126,6 +126,11 @@ def test_verified_upload_still_requires_matching_official_form_and_disclosure():
     client.page.locator.return_value.inner_text.return_value = PAYLOAD["title"]
     client.set_publication_location(PAYLOAD)
     assert client.publication_control(PAYLOAD, PAYLOAD) is client.page.get_by_text.return_value
+    client.page.get_by_text.return_value.click.assert_called_once_with(trial=True, timeout=5000)
+    client.page.get_by_text.return_value.click.side_effect = TimeoutError('cover backdrop intercepts clicks')
+    with pytest.raises(TimeoutError):
+        client.publication_control(PAYLOAD, PAYLOAD)
+    client.page.get_by_text.return_value.click.side_effect = None
     client.visible.return_value = None
     with pytest.raises(ValueError, match="AI内容声明"):
         client.publication_control(PAYLOAD, PAYLOAD)

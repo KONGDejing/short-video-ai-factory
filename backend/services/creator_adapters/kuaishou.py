@@ -222,17 +222,11 @@ class Adapter(SubmissionWatch, BaseAdapter):
         self._cover_upload_received = False
         self.page.on('response', self._observe_cover_upload)
         try:
-            entry = self.visible([self.page.locator('[class*="cover-full-editor"]')])
-            if entry is not None:
-                entry.click()
-            tab = self.visible([self.page.get_by_text('上传封面', exact=True)])
-            if tab is not None:
-                tab.click()
+            # This input belongs to the publication form itself. Opening the
+            # separate frame-selection editor leaves an unrelated modal over
+            # the form even after this upload has already applied the image.
             self.page.locator('input[type=file][accept*="image"]').set_input_files(str(path))
             self.page.wait_for_timeout(500)
-            confirm = self.visible([self.page.get_by_role('button', name='确认', exact=True)])
-            if confirm is not None:
-                confirm.click()
             deadline = time.monotonic() + 40
             while time.monotonic() < deadline:
                 preview = self._cover_preview()
@@ -485,4 +479,8 @@ class Adapter(SubmissionWatch, BaseAdapter):
             raise ValueError("未核验到AI内容声明，尚未提交")
         if self.visible([self.page.get_by_text("重新上传", exact=True)]) is None:
             raise ValueError("当前发布表单已没有已上传的视频，未点击提交")
-        return self.page.get_by_text("发布", exact=True)
+        control = self.page.get_by_text("发布", exact=True)
+        # Check actionability without clicking, before the connector creates a
+        # submission-attempt ledger entry. An overlay is a safe preparation error.
+        control.click(trial=True, timeout=5000)
+        return control
