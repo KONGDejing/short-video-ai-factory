@@ -60,18 +60,31 @@ def test_applied_cover_is_bound_to_file_item_and_current_loaded_preview(tmp_path
     preview.get_attribute.return_value = 'loaded-preview'
     preview.evaluate.return_value = True
     client._cover_preview = Mock(return_value=preview)
+    client._cover_pixels_digest = Mock(return_value='1080x1920:' + 'a' * 64)
     client._verified_cover = {
         'status': 'applied', 'item_id': 'a',
         'file_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
         'preview_sha256': hashlib.sha256(b'loaded-preview').hexdigest(),
+        'pixels_sha256': '1080x1920:' + 'a' * 64,
     }
     client.require_cover(payload)
     with pytest.raises(ValueError, match='本条作品'):
         client.require_cover({**payload, 'item_id': 'other'})
-    preview.get_attribute.return_value = 'old-first-frame'
+    # A new blob URL for identical pixels is normal and must remain valid.
+    preview.get_attribute.return_value = 'blob:new-temporary-address'
+    client.require_cover(payload)
+    client._cover_pixels_digest.return_value = '1080x1920:' + 'b' * 64
     with pytest.raises(ValueError, match='预览已变化'):
         client.require_cover(payload)
-    preview.get_attribute.return_value = 'loaded-preview'
+    client._cover_pixels_digest.return_value = '1080x1920:' + 'a' * 64
     path.write_bytes(b'changed cover')
     with pytest.raises(ValueError, match='本条作品'):
         client.require_cover(payload)
+
+
+@pytest.mark.parametrize('value', [None, True, '', 'blob:temporary'])
+def test_unreadable_pixels_never_become_cover_evidence(value):
+    preview = Mock()
+    preview.evaluate.return_value = value
+    with pytest.raises(ValueError, match='图像尚未加载'):
+        Adapter._cover_pixels_digest(preview)

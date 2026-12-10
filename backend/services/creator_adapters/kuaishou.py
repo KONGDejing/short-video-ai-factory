@@ -164,6 +164,28 @@ class Adapter(SubmissionWatch, BaseAdapter):
             self.page.locator('[class*="cover-preview"] img'),
         ])
 
+    @staticmethod
+    def _cover_pixels_digest(preview):
+        # The creator app replaces blob URLs after applying a cover. Bind the
+        # rendered pixels, not that temporary URL, and fail closed on CORS/error.
+        try:
+            digest = preview.evaluate('''async img => {
+                if (!img.complete || !img.naturalWidth) return null;
+                const canvas = document.createElement('canvas');
+                canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+                const context = canvas.getContext('2d');
+                context.drawImage(img, 0, 0);
+                const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+                const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', pixels));
+                return canvas.width + 'x' + canvas.height + ':' +
+                    [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+            }''')
+        except Exception:
+            raise ValueError('无法核验快手封面的图像内容，未点击发布') from None
+        if not isinstance(digest, str) or not re.fullmatch(r'\d+x\d+:[0-9a-f]{64}', digest):
+            raise ValueError('快手封面图像尚未加载完成，未点击发布')
+        return digest
+
     def _observe_cover_upload(self, response):
         address = urlsplit(response.url)
         paths = {
@@ -221,6 +243,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
                         'status': 'applied', 'item_id': payload['item_id'],
                         'file_sha256': digest,
                         'preview_sha256': hashlib.sha256(src.encode()).hexdigest(),
+                        'pixels_sha256': self._cover_pixels_digest(preview),
                         'method': 'official_upload_receipt_and_changed_loaded_editor_preview',
                     }
                     return dict(self._verified_cover)
@@ -231,7 +254,6 @@ class Adapter(SubmissionWatch, BaseAdapter):
 
     def require_cover(self, payload):
         from services.factory_branding import file_sha256
-        import hashlib
 
         if not payload.get('cover_path'):
             return
@@ -242,8 +264,8 @@ class Adapter(SubmissionWatch, BaseAdapter):
             raise ValueError('快手定稿封面缺少本条作品的应用证据，未点击发布')
         preview = self._cover_preview()
         src = preview.get_attribute('src') if preview is not None else None
-        if (not src or hashlib.sha256(src.encode()).hexdigest() != evidence['preview_sha256']
-                or not preview.evaluate('img=>img.complete && img.naturalWidth>0')):
+        if (not src or not preview.evaluate('img=>img.complete && img.naturalWidth>0')
+                or self._cover_pixels_digest(preview) != evidence.get('pixels_sha256')):
             raise ValueError('快手封面预览已变化或尚未加载，未点击发布')
 
     def _observe_upload_finish(self, response):
