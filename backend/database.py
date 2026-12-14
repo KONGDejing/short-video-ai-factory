@@ -58,6 +58,10 @@ def _ensure_factory_columns():
             conn.exec_driver_sql("ALTER TABLE factory_config ADD COLUMN production_on_release_clock BOOLEAN NOT NULL DEFAULT 0")
         if "owner_request_only" not in existing:
             conn.exec_driver_sql("ALTER TABLE factory_config ADD COLUMN owner_request_only BOOLEAN NOT NULL DEFAULT 0")
+        if "daily_fallback_enabled" not in existing:
+            conn.exec_driver_sql("ALTER TABLE factory_config ADD COLUMN daily_fallback_enabled BOOLEAN NOT NULL DEFAULT 0")
+        if "daily_fallback_time" not in existing:
+            conn.exec_driver_sql("ALTER TABLE factory_config ADD COLUMN daily_fallback_time VARCHAR(5) NOT NULL DEFAULT '06:00'")
         releases = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(factory_releases)").fetchall()}
         if "nominal_at" not in releases:
             conn.exec_driver_sql("ALTER TABLE factory_releases ADD COLUMN nominal_at DATETIME")

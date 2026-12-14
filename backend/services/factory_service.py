@@ -57,6 +57,8 @@ def config_dict(config):
             "xiaohongshu_publish_times": list(video_times("xiaohongshu", config.platforms)),
             "platform_automation": {p: automation_state(p, limits=limits) for p in config.platforms}}
     result['owner_request_only'] = bool(getattr(config, 'owner_request_only', False))
+    result['daily_fallback_enabled'] = bool(getattr(config, 'daily_fallback_enabled', False))
+    result['daily_fallback_time'] = getattr(config, 'daily_fallback_time', '06:00')
     if result['owner_request_only']:
         result.update(distribution_policy=OWNER_POLICY, production_kind='owner_requested',
                       release_plan=None, platform_daily_limits={}, platform_daily_limit=None,
@@ -232,10 +234,21 @@ def queue_available():
 
 
 def start_run(db, target_count=None, trigger="manual", schedule_key=None, release_slot_ids=None,
-              editor_quota_override=None, production_kind="daily", enqueue=True, *, breaking_order=None, now=None):
+              editor_quota_override=None, production_kind="daily", enqueue=True, *, breaking_order=None, now=None,
+              daily_fallback_day=None):
     from services.factory_release_plan import DAILY_OUTPUT
     config = config_dict(get_config(db))
     owner_requested = config.get('owner_request_only') is True
+    if daily_fallback_day is not None:
+        from services.factory_distribution import local_day
+        day = local_day(now or datetime.now(timezone.utc), config['timezone'])
+        if (not owner_requested or not config['daily_fallback_enabled'] or daily_fallback_day != day
+                or target_count != 1 or trigger != 'manual' or schedule_key != 'daily-fallback:' + day):
+            raise ValueError('每日保底只允许当前日期的一条已启用任务')
+        config['daily_fallback_day'] = day
+        config['automatic_crosspost_authorized'] = True
+        config['daily_editorial_brief'] = '每日保底只选一条：优先中国国防科技、航天航空、机器人等有公开新进展且有新鲜真实动态画面的题材。真实新闻和轻松科技传播，不做论文PPT；核实引用，不重复历史作品或画面，开篇有钩子、清晰大字封面、口播与镜头精确对应。'
+        config['platforms'] = ['douyin', 'kuaishou']
     if owner_requested and (trigger != 'manual' or target_count is None or release_slot_ids or breaking_order):
         raise ValueError('当前按用户通知开工，必须明确本次制作数量，不再定时或热点加产')
     target = target_count or config["daily_target"]
@@ -747,6 +760,7 @@ def _make_plan(run_id):
         emit(run_id, "researcher", "topic_coverage", "已检查重点题材的来源覆盖；缺口如实记录，大模型须主动检索", "completed", source_coverage)
         emit(run_id, "researcher", "researching", "正在依据资料筛选选题，区分新闻与常青教程")
         assignment = {"target": target + 2, "production_target": target, "production_kind": run.settings_snapshot.get("production_kind", "daily"), "sources": usable,
+            "daily_editorial_brief": run.settings_snapshot.get("daily_editorial_brief"),
             "editor_quotas": quotas,
             "editor_specialties": "三位剪辑师均做真实科技传播：科技热点、机器人、航天与国防新装备、AI场景及人物公司新闻。每日小影3条、小影2两条、小影3两条；按本轮editor_quotas与可核验动态素材分工，不安排论文专刊。",
             "recent_news_source_ids": sorted(recent_ids),
@@ -898,6 +912,7 @@ def _make_plan(run_id):
             'recent_news_sources_by_candidate': {idx: news_candidates[i] for idx, i in enumerate(shortlist) if i in news_candidates},
             'priority_news_sources_by_candidate': {idx: priority_candidates[i] for idx, i in enumerate(shortlist) if i in priority_candidates},
             'platform_topic_feedback': preferred_topics,
+            "daily_editorial_brief": run.settings_snapshot.get("daily_editorial_brief"),
             "news_priority_instruction": "同岗先选有原文及可核验画面的重大科技事件，其次近期普通新闻。时效与证据相近时按目标平台的同龄作品数据调整选题。既有报道只追有新增证据的进展。没有合适的新闻，再用真实场景补足。",
             "topic_coverage": plan.get("topic_coverage", {}),
             "editor_profiles": {k: editor_profile(k) for k in ("producer", "producer2", "producer3")}, "people_watchlist": people_context(),

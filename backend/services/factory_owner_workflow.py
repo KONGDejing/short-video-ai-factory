@@ -76,6 +76,10 @@ def require_approval(db, item, platform):
         return False
     route = (item.brief or {}).get('distribution') or {}
     approval = (item.media or {}).get('owner_preview_approval') or {}
+    if approval.get('basis') == 'daily_fallback':
+        from services.factory_daily_fallback import authorized
+        if not authorized(db, run):
+            raise ValueError('每日保底自动投稿已停用或授权不匹配')
     if (platform not in PLATFORMS or route.get('policy') != POLICY
             or set(route.get('required_platforms', [])) != set(PLATFORMS)
             or approval.get('approved') is not True

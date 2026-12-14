@@ -133,6 +133,9 @@ def takeover(source_stopped):
     with sqlite3.connect(ROOT/'backend/distill.db') as db:
         db.execute('UPDATE factory_config SET schedule_enabled=?,publish_enabled=?,production_on_release_clock=?',
                    tuple(config.get(k,0) for k in ['schedule_enabled','publish_enabled','production_on_release_clock']))
+        columns = {r[1] for r in db.execute('PRAGMA table_info(factory_config)')}
+        if 'daily_fallback_enabled' in columns:
+            db.execute('UPDATE factory_config SET daily_fallback_enabled=?', (config.get('daily_fallback_enabled', 0),))
     state['mode']='production'; marker.write_text(json.dumps(state,ensure_ascii=False,indent=2)); marker.chmod(0o600)
     print('已恢复原生产开关。运行 install --production 后开始常驻；历史命令不会重放。')
 

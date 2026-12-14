@@ -219,6 +219,8 @@ def relocate(root):
                 qtable = '"' + table.replace('"', '""') + '"'; qcol = '"' + col.replace('"', '""') + '"'
                 db.execute(f'UPDATE {qtable} SET {qcol}=replace({qcol},?,?) WHERE instr({qcol},?)>0', (old,new,old))
         db.execute('UPDATE factory_config SET schedule_enabled=0,publish_enabled=0,production_on_release_clock=0')
+        if 'daily_fallback_enabled' in saved:
+            db.execute('UPDATE factory_config SET daily_fallback_enabled=0')
         db.execute('UPDATE blogger_watches SET enabled=0')
     # JSON evidence files also carry paths; modify values, not media binary data.
     for area in [root / 'backend/storage', root / '.runtime']:

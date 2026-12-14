@@ -18,6 +18,8 @@ class FactoryConfig(Base):
     sector = Column(String(100), nullable=False, default="AI 科技")
     schedule_enabled = Column(Boolean, nullable=False, default=True)
     owner_request_only = Column(Boolean, nullable=False, default=False)
+    daily_fallback_enabled = Column(Boolean, nullable=False, default=False)
+    daily_fallback_time = Column(String(5), nullable=False, default="06:00")
     production_on_release_clock = Column(Boolean, nullable=False, default=False)
     schedule_time = Column(String(5), nullable=False, default="00:30")
     timezone = Column(String(50), nullable=False, default="Asia/Shanghai")

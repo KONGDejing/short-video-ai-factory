@@ -27,6 +27,8 @@ class RetryRun(BaseModel):
 
 
 class SettingsUpdate(BaseModel):
+    daily_fallback_enabled: bool | None = None
+    daily_fallback_time: str | None = Field(default=None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     publish_jitter_seconds: int | None = Field(default=None, ge=0, le=900)
     daily_target: int | None = Field(default=None, ge=1, le=DAILY_TARGET)
     target_duration_seconds: int | None = Field(default=None, ge=60, le=180)
@@ -89,7 +91,8 @@ def overview(db: Session = Depends(get_db)):
     from services.factory_analytics import overview as analytics_overview
     from services.factory_operations import overview as operations_overview
     from services.factory_llm import model_runtime
-    return {"settings": config, "agents": employees, "runs": [run_dict(run) for run in runs],
+    from services.factory_daily_fallback import overview as fallback_overview
+    return {"daily_fallback": fallback_overview(db, get_config(db)), "settings": config, "agents": employees, "runs": [run_dict(run) for run in runs],
             "analytics": analytics_overview(db), "operations": operations_overview(db),
             "strategy": STRATEGY, "editorial_policy": editorial_policy(), "asset_library": library_summary(),
             "releases": upcoming_releases(db, get_config(db)),
@@ -113,6 +116,9 @@ def update_settings(data: SettingsUpdate, db: Session = Depends(get_db)):
     if updates.get("auto_publish_xiaohongshu") and not automation_enabled("xiaohongshu"):
         raise HTTPException(409, '小红书发布通道尚未启用')
     merged = {**config_dict(config), **updates}
+    if merged['daily_fallback_enabled'] and (not config.owner_request_only
+            or not {'douyin', 'kuaishou'}.issubset(set(merged['platforms']))):
+        raise HTTPException(422, '每日保底用于按通知模式，并需启用抖音和快手')
     if not config.owner_request_only and len(merged['publish_times']) != 4:
         raise HTTPException(422, '抖音每天需要四个基准时段')
     from services.factory_release_plan import scheduled_times

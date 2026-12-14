@@ -63,7 +63,7 @@ def create_response(*, model, system, messages, max_tokens, image_paths=None, re
         instructions = Path(directory) / "role.txt"
         instructions.write_text(system + "\n只完成当前岗位任务，返回JSON。不得调用工具、读写文件或执行命令。", encoding="utf-8")
         effort = reasoning_effort or settings.FACTORY_CODEX_REASONING_EFFORT
-        if effort not in {'low', 'medium', 'high'}:
+        if effort not in {'low', 'medium', 'high', 'xhigh', 'max'}:
             raise ValueError('无效的模型推理设置')
         command = [settings.FACTORY_CODEX_BIN, "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral",
                    "--skip-git-repo-check", "--sandbox", "read-only", "--model", model, "--json",

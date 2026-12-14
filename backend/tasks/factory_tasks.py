@@ -32,6 +32,10 @@ def _schedule_factory():
     with SessionLocal() as db:
         from services.factory_owner_workflow import requested_only
         if requested_only(db):
+            from services.factory_daily_fallback import tick
+            config = get_config(db)
+            if config.daily_fallback_enabled:
+                return tick(db, config)
             return {"status": "waiting_owner_request"}
         paused = db.query(FactoryRun).filter_by(status="paused_memory").first()
         if paused:

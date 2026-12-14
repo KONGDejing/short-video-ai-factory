@@ -107,3 +107,16 @@ def test_pre_push_scans_removed_secret_in_outgoing_history(tmp_path):
     result=subprocess.run([sys.executable,str(ROOT/'scripts/guard_private_commit.py'),'--pre-push'],cwd=tmp_path,
         input=f'refs/heads/main {head} refs/heads/main {base}\n',capture_output=True,text=True)
     assert result.returncode==1 and 'API token' in result.stderr and secret not in result.stderr
+
+
+def test_restore_disables_daily_fallback_but_saves_takeover_value(tmp_path):
+    m=restored_fixture(tmp_path,'/old')
+    with sqlite3.connect(tmp_path/'backend/distill.db') as db:
+        db.execute('ALTER TABLE factory_config ADD COLUMN daily_fallback_enabled INTEGER DEFAULT 1')
+    manifest={'source_root':'/old','files':m.inventory(tmp_path)}
+    (tmp_path/'migration-manifest.json').write_text(json.dumps(manifest))
+    m.relocate(tmp_path)
+    with sqlite3.connect(tmp_path/'backend/distill.db') as db:
+        assert db.execute('SELECT daily_fallback_enabled FROM factory_config').fetchone()==(0,)
+    state=json.loads((tmp_path/'.runtime/migration-restored.json').read_text())
+    assert state['original_factory_config']['daily_fallback_enabled']==1
