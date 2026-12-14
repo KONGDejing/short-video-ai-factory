@@ -5,6 +5,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings
 
 BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_FACTORY_MODEL = "gpt-6.3-astra"
 
 
 class Settings(BaseSettings):
@@ -18,16 +19,16 @@ class Settings(BaseSettings):
     HTTPS_PROXY: str = os.getenv("HTTPS_PROXY", "")
     CLAUDE_MODEL: str = "claude-sonnet-4-6"
     FACTORY_FALLBACK_MODEL: str = "claude-sonnet-4-5-20250929"
-    # Factory employees can use either provider; credentials are never shared.
-    FACTORY_MODEL_PROVIDER: Literal["anthropic", "openai", "codex"] = "anthropic"
+    # API billing is opt-in. The subscription route requires a local ChatGPT login.
+    FACTORY_MODEL_PROVIDER: Literal["anthropic", "openai", "codex"] = "codex"
     OPENAI_API_KEY: str = ""
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
-    FACTORY_OPENAI_MODEL: str = "gpt-6-astra"
+    FACTORY_OPENAI_MODEL: str = DEFAULT_FACTORY_MODEL
     FACTORY_OPENAI_FALLBACK_MODEL: str = ""
     FACTORY_OPENAI_REASONING: Literal["low", "medium", "high"] = "low"
-    FACTORY_CODEX_MODEL: str = "gpt-6.3-astra"
+    FACTORY_CODEX_MODEL: str = DEFAULT_FACTORY_MODEL
     FACTORY_CODEX_BIN: str = "codex"
-    FACTORY_CODEX_REASONING_EFFORT: Literal['low', 'medium', 'high', 'xhigh', 'max'] = 'high'
+    FACTORY_CODEX_REASONING_EFFORT: Literal['low', 'medium', 'high', 'xhigh', 'max'] = 'max'
     FACTORY_CODEX_TIMEOUT_SECONDS: int = Field(default=360, ge=30, le=600)
     # Zero disables the optional per-run token stop. Subscription limits remain external.
     FACTORY_MAX_TOTAL_TOKENS: int = Field(default=0, ge=0)

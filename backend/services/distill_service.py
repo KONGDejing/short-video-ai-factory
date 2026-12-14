@@ -3,8 +3,6 @@ Configured-model distillation with optional real visual samples.
 Analyzes reference transcripts and sampled frames without copying account identity.
 """
 import json
-import anthropic
-from config import settings
 
 DISTILL_PROMPT = """你是一位顶级短视频内容策略专家。请深度分析以下博主的视频转录文本，提取这个博主的内容基因。
 
@@ -97,24 +95,13 @@ def analyze_blogger_content(transcripts: list[str], *, image_paths=None, video_m
             + '具体优先比较开场是否有真实结果、素材主体面积与留白、短句及中段提问、字幕信息层级、解释是否连续推进；没有素材支持的改法标为后续试验。')
     attachments = list(image_paths or []) + list(factory_image_paths or [])
     try:
-        from services.factory_llm import model_runtime
+        from services.factory_llm import model_runtime, request_model
         runtime = model_runtime()
-        if runtime['provider'] == 'codex':
-            from services.factory_codex import create_response
-            message = create_response(model=runtime['model'], system='你是内容研究员。只根据提供的真实转写和抽帧提炼可操作表达方法，输出JSON。',
-                messages=[{'role':'user','content':prompt}], max_tokens=8000 if factory_metadata else 6000, image_paths=attachments or None, reasoning_effort='high')
-        elif runtime['provider'] == 'openai':
-            from services.factory_openai import create_response
-            message = create_response(model=runtime['model'], system='只依据实际样本分析，输出JSON。',
-                messages=[{'role':'user','content':prompt}], max_tokens=6000)
-        else:
-            client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY, auth_token=settings.ANTHROPIC_AUTH_TOKEN or None, base_url=settings.ANTHROPIC_BASE_URL)
-            message = client.messages.create(
-                model=settings.CLAUDE_MODEL,
-                max_tokens=4096,
-                temperature=0.3,
-                messages=[{"role": "user", "content": prompt}],
-            )
+        limits = {'codex': 8000 if factory_metadata else 6000, 'openai': 6000, 'anthropic': 4096}
+        message = request_model(
+            runtime, system='你是内容研究员。只根据实际提供的材料提炼可操作表达方法，输出JSON。',
+            messages=[{'role': 'user', 'content': prompt}], max_tokens=limits[runtime['provider']],
+            image_paths=attachments or None, temperature=0.3)
 
         # Extract text from response (handle thinking models that return multiple blocks)
         text_blocks = [b.text for b in message.content if b.type == "text"]
@@ -154,6 +141,7 @@ def analyze_blogger_content(transcripts: list[str], *, image_paths=None, video_m
                                                   for sample in factory_metadata]
                 value['viral_techniques'] = {**value['viral_techniques'], 'factory_comparison': comparison}
             value['_model_usage'] = {'provider':runtime['provider'],'model':runtime['model'],
+                'reasoning_effort':runtime['reasoning_effort'],
                 'input_tokens':message.usage.input_tokens,'output_tokens':message.usage.output_tokens,
                 'actual_reference_images':len(image_paths or []) if runtime['provider']=='codex' else 0,
                 'actual_factory_images':len(factory_image_paths or []) if runtime['provider']=='codex' else 0}

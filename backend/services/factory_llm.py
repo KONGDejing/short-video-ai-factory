@@ -72,9 +72,29 @@ def model_runtime():
     if provider == "codex":
         import shutil
         return {"provider": "codex", "model": settings.FACTORY_CODEX_MODEL,
+                "reasoning_effort": settings.FACTORY_CODEX_REASONING_EFFORT,
                 "configured": bool(shutil.which(settings.FACTORY_CODEX_BIN)), "billing": "ChatGPT订阅登录；每次调用核验登录方式，额度以账户为准"}
     return {"provider": provider, "model": settings.FACTORY_OPENAI_MODEL if provider == "openai" else settings.CLAUDE_MODEL,
+            "reasoning_effort": settings.FACTORY_OPENAI_REASONING if provider == "openai" else None,
             "configured": bool(settings.OPENAI_API_KEY) if provider == "openai" else bool(settings.ANTHROPIC_API_KEY or settings.ANTHROPIC_AUTH_TOKEN)}
+
+
+def request_model(runtime, *, system, messages, max_tokens, temperature, image_paths=None):
+    """Use one configured route for employees, reference analysis and script generation."""
+    request = dict(model=runtime["model"], system=system, messages=messages, max_tokens=max_tokens)
+    if runtime["provider"] == "codex":
+        from services.factory_codex import create_response as subscription_response
+        return subscription_response(**request, image_paths=image_paths,
+                                     reasoning_effort=runtime["reasoning_effort"])
+    if runtime["provider"] == "openai":
+        return create_response(**request)
+    if runtime["provider"] != "anthropic":
+        raise ValueError("未知的模型服务")
+    client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY,
+                                 auth_token=settings.ANTHROPIC_AUTH_TOKEN or None,
+                                 base_url=settings.ANTHROPIC_BASE_URL,
+                                 timeout=150.0, max_retries=0)
+    return client.messages.create(**request, temperature=temperature)
 
 
 def compact_payload(payload):
@@ -109,24 +129,21 @@ def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=Fals
         instruction = VISUAL_MATCH_INSTRUCTION
     if agent_id == "director" and payload.get("task_mode") == "hook_plan":
         instruction = DIRECTOR_HOOK_INSTRUCTION
-    client = None
     response = None
     for attempt in range(3):
         ensure_memory_available()
         _reserve_call(run_id)
         runtime = model_runtime()
+        if attempt == 2:
+            fallback = {"openai": settings.FACTORY_OPENAI_FALLBACK_MODEL,
+                        "anthropic": settings.FACTORY_FALLBACK_MODEL}.get(runtime["provider"])
+            if fallback:
+                runtime["model"] = fallback
         model = runtime["model"]
-        fallback = (settings.FACTORY_OPENAI_FALLBACK_MODEL if runtime["provider"] == "openai" else settings.FACTORY_FALLBACK_MODEL if runtime["provider"] == "anthropic" else "")
-        if attempt == 2 and fallback:
-            model = fallback
-        if runtime["provider"] == "anthropic":
-            client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY,
-                                 auth_token=settings.ANTHROPIC_AUTH_TOKEN or None,
-                                 base_url=settings.ANTHROPIC_BASE_URL,
-                                 timeout=150.0, max_retries=0)
+        route = {k: runtime[k] for k in ("provider", "model", "reasoning_effort")}
         try:
-            request = dict(
-                model=model,
+            response = request_model(
+                runtime,
                 max_tokens=max_tokens,
                 temperature=0.25 if agent_id == "reviewer" else 0.55,
                 system=COMMON + f"\n你的名字是{AGENT_MAP[agent_id]['name']}，岗位是{AGENT_MAP[agent_id]['role']}。\n" + instruction,
@@ -140,24 +157,13 @@ def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=Fals
                     + json.dumps(payload, ensure_ascii=False)
                 )}],
             )
-            if runtime["provider"] == "codex":
-                from services.factory_codex import create_response as subscription_response
-                request.pop("temperature")
-                if agent_id in {'writer','producer','producer2','producer3','reviewer'}:
-                    request['reasoning_effort'] = 'high'
-                response = subscription_response(**request)
-            elif runtime["provider"] == "openai":
-                request.pop("temperature")
-                response = create_response(**request)
-            else:
-                response = client.messages.create(**request)
             break
         except (anthropic.APIError, ProviderError) as exc:
             code = getattr(exc, "status_code", None)
             with SessionLocal() as db:
                 db.add(FactoryEvent(run_id=run_id, agent_id=agent_id, stage="model_error", status="warning",
                     message="模型请求失败，服务未返回可记账用量；不按零消耗计算",
-                    detail={**usage_context(run_id), "provider": runtime["provider"], "model": model,
+                    detail={**usage_context(run_id), **route,
                             "status_code": code, "usage_available": False, "work_kind": work_kind}))
                 db.commit()
             account_error = _account_error(exc)
@@ -178,7 +184,7 @@ def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=Fals
             heartbeat_at=datetime.utcnow(),
         ))
         db.add(FactoryEvent(run_id=run_id, agent_id=agent_id, stage="model_call", status="info",
-            message=f"模型处理完成：{model}", detail={**usage_context(run_id), "provider": runtime["provider"], "model": model,
+            message=f"模型处理完成：{model}", detail={**usage_context(run_id), **route,
                 "work_kind": "rework" if _format_retry else work_kind, "format_retry": _format_retry,
                 "input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens,
                 "cached_input_tokens": getattr(response.usage, "cached_input_tokens", None)}))

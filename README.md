@@ -18,7 +18,11 @@
 
 ## v0.3：十一位员工协作工厂
 
-工厂员工的模型可通过 `FACTORY_MODEL_PROVIDER=anthropic|openai|codex` 切换。OpenAI 路径使用 Responses API，模型由 `FACTORY_OPENAI_MODEL` 配置（默认 `gpt-6-astra`），凭据仅存本机 `backend/.env` 的 `OPENAI_API_KEY`；启用前核实账户模型权限与 API 余额。使用订阅时选择 `codex`，由本机官方 CLI 的 ChatGPT 登录完成调用；代码不读取或转存登录令牌。每个岗位运行在独立临时目录，禁用 shell、浏览器和插件工具，仅输入所需资料并返回 JSON，不带上开发聊天。必须在受信任的本机部署，不能将 Codex 执行接口暴露给公网。默认标准速度与 low 推理；用量记录包含缓存输入，不用 API 价格估算套餐条数。不会在 GPT 失败时偷偷切回 Claude。未配置或额度不足会保留原批次；已提交的平台审核不阻塞下一条制作。已按用户要求取消每轮100万 token停止限制：`FACTORY_MAX_TOTAL_TOKENS=0` 表示不限本地累计token；仅在明确设置正数时启用该阈值。订阅服务自身限制、调用次数、返工上限和16GB内存保护仍独立执行。旧版蒸馏功能的 Claude 设置独立保留。
+内容工厂默认使用本机 Codex 的 ChatGPT 订阅登录。员工任务、对标分析和脚本生成共用 `FACTORY_MODEL_PROVIDER=codex`、`FACTORY_CODEX_MODEL=gpt-6.3-astra` 和 `FACTORY_CODEX_REASONING_EFFORT=max`。已有部署以进程环境和本机 `backend/.env` 为准。修改配置后重启后台服务，在内容工厂的员工模型栏核对。请求失败或订阅额度不足时，系统保留进度，不自动切换到其他模型或付费 API。
+
+仅在受信任的本机部署，不能将 Codex 执行接口暴露给公网。每个岗位在独立临时目录运行，工具和插件禁用，登录令牌由本机 CLI 管理。可按需将 `FACTORY_MODEL_PROVIDER` 改为 `openai` 或 `anthropic` 使用独立计费的 API，凭据只存本机。OpenAI 的 Responses API 使用 `FACTORY_OPENAI_MODEL`，默认同为 `gpt-6.3-astra`，启用前先核实账户权限和余额。
+
+`FACTORY_MAX_TOTAL_TOKENS=0` 表示不限制每轮累计 token。用量记录包含缓存输入，不能据此推算订阅剩余额度。服务方限额、调用次数、返工上限和 16 GB 内存保护仍然生效。平台审核期间可继续制作下一条。
 
 小探3给小影3核对海外人物与科技公司事件。观察池为海外40人、国内10人；国内公司新闻仅Kimi、DeepSeek、智谱、千问、文心一言、腾讯和豆包。每条交接保留原文依据、日期、画面需求及缺口，不把观察名单当作今日新闻或当前职务证据。老周确定开场与正文兑现，小文按三位剪辑师各自的叙事结构写完整口播，小审分别审核事实、分镜和媒体结果。
 

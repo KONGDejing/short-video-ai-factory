@@ -355,7 +355,14 @@ export default function FactoryDashboard() {
       {run?.token_usage && <p className="text-xs leading-6 text-slate-400">本批次共用选题与复盘：{run.token_usage.shared.total_tokens.toLocaleString()} token；历史未归属：{run.token_usage.unattributed.total_tokens.toLocaleString()} token。每条视频的调用量在作品卡片内展开查看；不将整批用量除以成片数量冒充单条成本。</p>}
       {showSettings && overview && <SettingsPanel settings={settings} busy={busy === 'settings'} onClose={() => setShowSettings(false)} onSave={form => perform('settings', () => factoryApi.updateSettings(form), '生产计划已更新。')} />}
 
-      {overview?.runtime && <div className="rounded-xl border border-white/[0.06] px-4 py-3 text-xs leading-6 text-slate-400"><span className="text-slate-200">员工模型：{overview.runtime.model}</span> · {overview.runtime.provider === 'codex' ? '本机 Codex / ChatGPT 订阅登录' : overview.runtime.provider === 'openai' ? 'OpenAI API 独立用量' : 'Anthropic 兼容 API 独立用量'}{run && <span className="block">当前批次累计输入 {(run.input_tokens || 0).toLocaleString()} / 输出 {(run.output_tokens || 0).toLocaleString()} token，含历史调试与返工；不等于套餐扣费金额。</span>}</div>}
+      {overview?.runtime && (
+        <div className="rounded-xl border border-white/[0.06] px-4 py-3 text-xs leading-6 text-slate-400">
+          <span className="text-slate-200">员工模型 {overview.runtime.model}</span>
+          {overview.runtime.reasoning_effort && <span> · 推理强度 {overview.runtime.reasoning_effort}</span>}
+          {' · '}{overview.runtime.provider === 'codex' ? '本机 Codex / ChatGPT 订阅登录' : overview.runtime.provider === 'openai' ? 'OpenAI API 独立用量' : 'Anthropic 兼容 API 独立用量'}
+          {run && <span className="block">当前批次累计输入 {(run.input_tokens || 0).toLocaleString()} / 输出 {(run.output_tokens || 0).toLocaleString()} token，含历史调试与返工。套餐扣费金额以账户记录为准。</span>}
+        </div>
+      )}
 
       {memory && <div aria-label="内存保护状态" className={`rounded-xl border px-4 py-3 text-xs leading-relaxed ${memory.blocked || hasMemoryPaused ? 'border-amber-300/20 bg-amber-300/5 text-amber-200' : 'border-white/[0.06] text-slate-400'}`}>
         <p className="flex flex-wrap items-center gap-x-5 gap-y-1"><span className="font-medium">{memory.blocked ? '内存保护：暂停新任务' : hasMemoryPaused ? '内存已恢复，等待手动恢复批次' : '内存正常'}</span>{memory.project_gib != null && <span>工程 {memory.project_gib} GB / 暂停阈值 {memory.max_project_gib} GB</span>}{memory.available_gib != null && <span>机器可用 {memory.available_gib} GB</span>}</p>

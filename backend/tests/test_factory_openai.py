@@ -13,11 +13,12 @@ def test_responses_uses_own_key_and_reasoning_compatible_contract(monkeypatch):
         'output':[{'type':'reasoning'}, {'type':'message','content':[{'type':'output_text','text':'{"approved":false}'}]}]})
     ctx = Mock(); ctx.__enter__ = Mock(return_value=client); ctx.__exit__ = Mock(return_value=False)
     monkeypatch.setattr(factory_openai.httpx, 'Client', Mock(return_value=ctx))
-    result = factory_openai.create_response(model='gpt-6-astra',system='Return JSON',messages=[{'role':'user','content':'test'}],max_tokens=200)
+    result = factory_openai.create_response(model='gpt-6.3-astra',system='Return JSON',messages=[{'role':'user','content':'test'}],max_tokens=200)
     assert result.content[0].text == '{"approved":false}' and result.usage.input_tokens == 30
     request = client.post.call_args
     assert request.args[0] == 'https://api.openai.com/v1/responses'
     assert request.kwargs['headers'] == {'Authorization':'Bearer test-secret'}
+    assert request.kwargs['json']['model'] == 'gpt-6.3-astra'
     assert request.kwargs['json']['store'] is False
     assert 'temperature' not in request.kwargs['json']
     assert request.kwargs['json']['reasoning'] == {'effort':'low'}
@@ -27,7 +28,7 @@ def test_missing_key_stops_before_network_and_never_uses_anthropic_key(monkeypat
     monkeypatch.setattr(factory_openai.settings, 'OPENAI_API_KEY', '')
     network=Mock(); monkeypatch.setattr(factory_openai.httpx, 'Client', network)
     with pytest.raises(factory_openai.ProviderError) as e:
-        factory_openai.create_response(model='gpt-6-astra',system='JSON',messages=[],max_tokens=200)
+        factory_openai.create_response(model='gpt-6.3-astra',system='JSON',messages=[],max_tokens=200)
     assert e.value.status_code == 401
     network.assert_not_called()
 

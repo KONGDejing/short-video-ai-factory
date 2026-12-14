@@ -8,6 +8,34 @@ from unittest.mock import Mock
 from services import factory_codex, distill_service, factory_llm
 
 
+def test_model_defaults_match_public_example():
+    from config import Settings
+    from dotenv import dotenv_values
+
+    example = dotenv_values(Path(__file__).resolve().parents[2] / '.env.example')
+    for key, value in {
+        'FACTORY_MODEL_PROVIDER': 'codex', 'FACTORY_CODEX_MODEL': 'gpt-6.3-astra',
+        'FACTORY_OPENAI_MODEL': 'gpt-6.3-astra', 'FACTORY_CODEX_REASONING_EFFORT': 'max',
+    }.items():
+        assert Settings.model_fields[key].default == example[key] == value
+
+
+def test_script_generation_uses_subscription_and_preserves_identity_filter(monkeypatch):
+    from services import script_generator
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_MODEL_PROVIDER', 'codex')
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_CODEX_MODEL', 'gpt-6.3-astra')
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_CODEX_REASONING_EFFORT', 'max')
+    reply = SimpleNamespace(content=[SimpleNamespace(type='text', text=json.dumps({
+        'scripts': [{'title': '天上的云'}, {'script': '我是原博主'}]
+    }))])
+    request = Mock(return_value=reply)
+    monkeypatch.setattr(factory_codex, 'create_response', request)
+    monkeypatch.setattr(factory_llm.anthropic, 'Anthropic', Mock(side_effect=AssertionError('unexpected API call')))
+    assert script_generator.generate_scripts({}, {}, {}, {}) == [{'title': '天上的云'}]
+    assert request.call_args.kwargs['model'] == 'gpt-6.3-astra'
+    assert request.call_args.kwargs['reasoning_effort'] == 'max'
+
+
 def test_codex_vision_attaches_real_files_with_private_copy_and_requested_reasoning(tmp_path, monkeypatch):
     source=tmp_path/'frame.jpg';source.write_bytes(b'actual sampled image bytes')
     monkeypatch.setattr(factory_codex.subprocess,'run',Mock(return_value=SimpleNamespace(returncode=0,
@@ -37,16 +65,19 @@ def test_distillation_uses_subscription_route_instead_of_legacy_api(monkeypatch,
     dna['visual_style']={'scope':'actual sampled frames','cover':'observed subject'}
     reply=SimpleNamespace(content=[SimpleNamespace(type='text',text=json.dumps(dna))],
         usage=SimpleNamespace(input_tokens=100,output_tokens=20))
-    monkeypatch.setattr(factory_llm,'model_runtime',lambda:{'provider':'codex','model':'subscription-test'})
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_MODEL_PROVIDER', 'codex')
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_CODEX_MODEL', 'subscription-test')
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_CODEX_REASONING_EFFORT', 'max')
     call=Mock(return_value=reply);monkeypatch.setattr(factory_codex,'create_response',call)
     legacy=Mock(side_effect=AssertionError('Legacy API must not be used'))
-    monkeypatch.setattr(distill_service.anthropic,'Anthropic',legacy)
+    monkeypatch.setattr(factory_llm.anthropic,'Anthropic',legacy)
     pictures=[tmp_path/'sample.jpg']
     result=distill_service.analyze_blogger_content(['real transcript'],image_paths=pictures,video_metadata=[{'duration_seconds':60}])
     assert result['viral_techniques']['visual_style']['scope']=='actual sampled frames'
     assert call.call_args.kwargs['model']=='subscription-test'
     assert call.call_args.kwargs['image_paths']==pictures
-    assert call.call_args.kwargs['reasoning_effort']=='high'
+    assert call.call_args.kwargs['reasoning_effort']=='max'
+    assert result['_model_usage']['reasoning_effort']=='max'
     assert result['_model_usage']['input_tokens']==100
     legacy.assert_not_called()
 
@@ -57,7 +88,7 @@ def test_comparison_attaches_real_factory_images_after_reference_and_feeds_edit_
         'factory_observation':'画面留白多','evidence':'两个样本的2秒抽帧','action':'扩大经核对的主体取景'}],
         'priority_actions':[{'owner':'producer','action':'按对象取景','acceptance':'不遮挡演示与字幕'}]}
     reply=SimpleNamespace(content=[SimpleNamespace(type='text',text=json.dumps(dna))],usage=SimpleNamespace(input_tokens=20,output_tokens=10))
-    monkeypatch.setattr(factory_llm,'model_runtime',lambda:{'provider':'codex','model':'subscription-test'})
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_MODEL_PROVIDER', 'codex')
     call=Mock(return_value=reply);monkeypatch.setattr(factory_codex,'create_response',call)
     reference,factory=tmp_path/'reference.jpg',tmp_path/'factory.jpg'
     result=distill_service.analyze_blogger_content(['实际转写'],image_paths=[reference],factory_image_paths=[factory],
@@ -73,7 +104,7 @@ def test_malformed_comparison_cannot_replace_valid_previous_analysis(monkeypatch
     dna={key:{} for key in ['value_positioning','viral_techniques','content_preferences','language_style','content_calendar']}
     dna['factory_comparison']={'observed_gaps':[{'aspect':{'bad':'object'}}],'priority_actions':[]}
     reply=SimpleNamespace(content=[SimpleNamespace(type='text',text=json.dumps(dna))],usage=SimpleNamespace(input_tokens=1,output_tokens=1))
-    monkeypatch.setattr(factory_llm,'model_runtime',lambda:{'provider':'codex','model':'test'})
+    monkeypatch.setattr(factory_llm.settings, 'FACTORY_MODEL_PROVIDER', 'codex')
     monkeypatch.setattr(factory_codex,'create_response',Mock(return_value=reply))
     assert distill_service.analyze_blogger_content(['实际稿'],factory_metadata=[{'item_id':'current'}]) is None
 

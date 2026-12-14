@@ -213,6 +213,33 @@ def test_invalid_model_json_gets_one_budgeted_retry_without_fabricating_approval
         assert (run.llm_calls, run.input_tokens, run.output_tokens) == (2, 20, 10)
 
 
+@pytest.mark.parametrize("agent_id", sorted(factory_llm.AGENT_MAP))
+def test_all_roles_keep_subscription_model_and_effort_on_retry(isolated_factory, monkeypatch, agent_id):
+    from types import SimpleNamespace
+    from services import factory_codex
+
+    run_id, _ = _seed_item(isolated_factory)
+    monkeypatch.setattr(factory_llm.settings, "FACTORY_MODEL_PROVIDER", "codex")
+    monkeypatch.setattr(factory_llm.settings, "FACTORY_CODEX_MODEL", "gpt-6.3-astra")
+    monkeypatch.setattr(factory_llm.settings, "FACTORY_CODEX_REASONING_EFFORT", "max")
+    monkeypatch.setattr(factory_llm.time, "sleep", lambda _: None)
+    reply = SimpleNamespace(content=[SimpleNamespace(type="text", text='{"ok":true}')],
+                            usage=SimpleNamespace(input_tokens=5, output_tokens=2))
+    request = Mock(side_effect=[factory_llm.ProviderError(503), factory_llm.ProviderError(503), reply])
+    monkeypatch.setattr(factory_codex, "create_response", request)
+    monkeypatch.setattr(factory_llm, "create_response", Mock(side_effect=AssertionError("unexpected API call")))
+    monkeypatch.setattr(factory_llm.anthropic, "Anthropic", Mock(side_effect=AssertionError("unexpected API call")))
+    assert factory_llm.call_agent(run_id, agent_id, {}) == {"ok": True}
+    assert [(call.kwargs["model"], call.kwargs["reasoning_effort"]) for call in request.call_args_list] == [
+        ("gpt-6.3-astra", "max")] * 3
+    with isolated_factory() as db:
+        events = db.query(FactoryEvent).filter(FactoryEvent.stage.in_(["model_call", "model_error"])).all()
+        assert len(events) == 3
+        for event in events:
+            assert event.detail["model"] == "gpt-6.3-astra"
+            assert event.detail["reasoning_effort"] == "max"
+
+
 def test_model_usage_preserves_item_through_format_retry(isolated_factory, monkeypatch):
     from types import SimpleNamespace
     from services.factory_usage import item_usage
