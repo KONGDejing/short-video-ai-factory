@@ -3,9 +3,9 @@ import json
 import re
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
 
 from .base import BaseAdapter, clean_url
 from .submission import SubmissionWatch
@@ -13,6 +13,21 @@ from .submission import SubmissionWatch
 HOME_URL = "https://cp.kuaishou.com/"
 OFFICIAL_HOSTS = {"cp.kuaishou.com", "passport.kuaishou.com"}
 UPLOAD_FINISH_PATH = "/rest/cp/works/v2/video/pc/upload/finish"
+HOT_BOARD = "https://cp.kuaishou.com/creative/hot-spot"
+VIDEO_FORM = "https://cp.kuaishou.com/article/publish/video"
+
+
+def _form_hotspot(url):
+    """Read only a unique, first-party topic pair from the editor opened by 投稿."""
+    address = urlsplit(url)
+    if (address.scheme, address.netloc, address.path) != ('https', 'cp.kuaishou.com', '/article/publish/video'):
+        return None
+    fields = parse_qs(address.query, keep_blank_values=True)
+    ids, titles = fields.get('hotspotId', []), fields.get('hotspotContent', [])
+    if (len(ids) != 1 or not re.fullmatch(r'[1-9][0-9]{0,19}', ids[0])
+            or len(titles) != 1 or not titles[0].isprintable() or not 1 <= len(titles[0].strip()) <= 100):
+        return None
+    return {'hotspot_id': ids[0], 'title': titles[0].strip()}
 
 
 class Adapter(SubmissionWatch, BaseAdapter):
@@ -554,14 +569,153 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if self._download_enabled(self._download_control()[1]):
             raise ValueError("快手下载权限发生变化，未提交")
 
+    def _open_topic_form(self, payload):
+        """Prefer the live creator board. Only an event match merits a 投稿 click."""
+        from services.factory_douyin_topics import match_topic
+
+        selected = payload.get('kuaishou_hot_topic')
+        subjects = [payload['title'], *payload.get('hotspot_subjects', [])]
+        if not selected and 'hotspot_subjects' not in payload:
+            return {'status': 'not_requested'}
+        try:
+            self.page.goto(HOT_BOARD, wait_until='domcontentloaded', timeout=25000)
+            search = self.page.get_by_placeholder('搜索热点', exact=True)
+            search.wait_for(state='visible', timeout=12000)
+            table = self.page.locator('.el-table__body-wrapper tr td:nth-child(3)')
+            table.first.wait_for(state='visible', timeout=12000)
+
+            def read_titles():
+                return [{'title': t.strip()} for t in table.all_inner_texts() if t.strip()]
+
+            topics = read_titles()
+            if selected:
+                # The PC search input truncates at ten characters. The full
+                # title must still match both the result and the opened form.
+                search.fill(selected.get('query') or selected['title'][:10])
+                self.page.get_by_text('搜索', exact=True).click(timeout=5000)
+                table.filter(has_text=selected['title']).first.wait_for(state='visible', timeout=20000)
+                topics = read_titles()
+            elif not match_topic(topics, subjects):
+                # The first page is only the top ten. A short tag can locate
+                # another candidate, but cannot by itself justify linking it.
+                term = next((t for t in payload.get('tags', []) if 2 <= len(t) <= 10), None)
+                if term:
+                    search.fill(term)
+                    self.page.get_by_text('搜索', exact=True).click(timeout=5000)
+                    self.page.wait_for_function("""old => {
+                        const cells = document.querySelectorAll('.el-table__body-wrapper tr td:nth-child(3)');
+                        return cells.length && Array.from(cells).some((c, i) => c.innerText.trim() !== old[i])
+                            || document.querySelector('.el-table__empty-text')?.offsetWidth > 0;
+                    }""", arg=[t['title'] for t in topics], timeout=7000)
+                    topics = read_titles()
+            topic = selected or match_topic(topics, subjects)
+            if not topic:
+                return {'status': 'no_match'}
+            name = topic['title']
+            if [row['title'] for row in topics].count(name) != 1:
+                raise ValueError('快手热点榜单未找到唯一对应的活动')
+            # Element UI renders both a hidden cell and the actual fixed-right button.
+            exact_name = re.compile(r'^\s*' + re.escape(name) + r'\s*$')
+            row = self.page.locator('.el-table__fixed-right .el-table__body tr').filter(
+                has=self.page.locator('td:nth-child(3)').filter(has_text=exact_name))
+            if row.count() != 1:
+                raise ValueError('快手热点投稿行不唯一')
+            row.get_by_role('button', name='投稿', exact=True).click(timeout=5000)
+            self.page.wait_for_url(VIDEO_FORM+'?**', timeout=12000)
+            actual = _form_hotspot(self.page.url)
+            if (not actual or actual['title'] != name
+                    or topic.get('hotspot_id', actual['hotspot_id']) != actual['hotspot_id']):
+                raise ValueError('快手投稿入口与所选热点不一致，未上传')
+            return {**actual, 'board_url': HOT_BOARD, 'item_id': payload['item_id'],
+                    'status': 'route_verified', 'verification_method': 'official_board_editor'}
+        except (BrowserError, ValueError) as exc:
+            if selected:
+                raise ValueError('未能从快手热点榜单核实指定话题，未上传或提交') from exc
+            return {'status': 'unavailable'}
+
+    def _topic_field(self):
+        return self.page.get_by_text('关联热点', exact=True).locator('..')
+
+    def _select_editor_topic(self, payload):
+        """The board URL can be correct while the actual 关联热点 field stays empty."""
+        topic = self._verified_hotspot
+        if not topic:
+            return
+        row = self._topic_field()
+        choice = row.locator('.ant-select-selection-item:visible')
+        name = topic['title']
+        try:
+            row.wait_for(state='visible', timeout=10000)
+            if not choice.count():
+                term = (payload.get('kuaishou_hot_topic') or {}).get('query') or name[:10]
+                row.locator('.ant-select-selector').click(timeout=5000)
+                row.get_by_role('combobox').fill(term, timeout=5000)
+                menu = self.page.locator('.ant-select-dropdown:visible')
+                option = menu.locator('.ant-select-item-option').filter(
+                    has=self.page.get_by_text(name, exact=True))
+                option.first.wait_for(state='visible', timeout=12000)
+                # Ant renders the ID as a distinct accessibility option. A
+                # search result or hashtag containing the words is insufficient.
+                ids = menu.get_by_role('option', include_hidden=True).all_text_contents()
+                if option.count() != 1 or ids.count(topic['hotspot_id']) != 1:
+                    raise ValueError('快手发布表单热点候选不唯一或编号不匹配，未点击提交')
+                option.click(timeout=5000)
+            choice.wait_for(state='visible', timeout=6000)
+        except BrowserError as exc:
+            raise ValueError('快手发布表单无法选择对应热点，未点击提交') from exc
+        self._require_topic(payload)
+        topic.update(status='linked', verification_method='official_board_and_editor_selection')
+
+    def _require_topic(self, prepared):
+        expected = getattr(self, '_verified_hotspot', None)
+        actual = _form_hotspot(self.page.url)
+        if not expected:
+            if actual or prepared.get('kuaishou_hot_topic'):
+                raise ValueError('快手表单热点与准备记录不一致，未点击提交')
+            return
+        if (expected['item_id'] != prepared['item_id'] or not actual
+                or any(expected.get(k) != v for k, v in actual.items())):
+            raise ValueError('快手热点已变化，未点击提交')
+        row = self._topic_field()
+        choice = row.locator('.ant-select-selection-item:visible')
+        if choice.count() != 1 or choice.inner_text().strip() != expected['title']:
+            raise ValueError('快手关联热点未选中或已变化，未点击提交')
+        # A virtual list may be unmounted after the dropdown closes. When the
+        # control still exposes its selected ID, verify it belongs to this field.
+        selected_ids = row.get_by_role('combobox').evaluate("""field => {
+            const list = document.getElementById(field.getAttribute('aria-controls'));
+            if (!list) return [];
+            return Array.from(list.querySelectorAll('[role=option][aria-selected=true]'),
+                              option => option.textContent.trim());
+        }""")
+        if selected_ids and selected_ids != [expected['hotspot_id']]:
+            raise ValueError('快手表单选中的热点编号已改变，未点击提交')
+
+    def _observe_submission(self, response):
+        super()._observe_submission(response)
+        topic = getattr(self, '_verified_hotspot', None)
+        if (not topic or not self._submission_receipt or response.request.method != 'POST'
+                or clean_url(response.url) != 'https://cp.kuaishou.com/rest/cp/works/v2/video/pc/submit'):
+            return
+        # Do not persist the request or infer association from text in the caption.
+        try:
+            body = response.request.post_data_json
+        except (ValueError, BrowserError):
+            return
+        if isinstance(body, dict) and str(body.get('hotspotId')) == topic['hotspot_id']:
+            self._submitted_hotspot_id = topic['hotspot_id']
+
     def prepare(self, payload):
         from services.factory_publication_location import requested_location
         if requested_location(payload)['mode'] != 'none':
             raise ValueError('快手PC指定地点尚未核验（unsupported），未上传或提交')
-        # The home shortcut opens a new tab. Navigate to its observed official
-        # target in this owned page so login inspection and publishing share it.
         self._upload_receipt, self._upload_error, self._verified_upload_item = None, None, None
-        self.page.goto("https://cp.kuaishou.com/article/publish/video", wait_until="domcontentloaded", timeout=45000)
+        self._verified_hotspot, self._submitted_hotspot_id = None, None
+        hotspot = self._open_topic_form(payload)
+        if hotspot['status'] == 'route_verified':
+            self._verified_hotspot = hotspot
+        else:
+            self.page.goto(VIDEO_FORM, wait_until="domcontentloaded", timeout=45000)
         self.page.on("response", self._observe_upload_finish)
         try:
             self.page.locator('input[type=file][accept*="video"]').set_input_files(payload["video_path"], timeout=30000)
@@ -577,16 +731,22 @@ class Adapter(SubmissionWatch, BaseAdapter):
         editor.wait_for(state="visible", timeout=90000)
         self._dismiss_editor_tour()
         caption = payload["title"] + "\n" + payload.get("caption", "") + "\n" + " ".join("#" + tag for tag in payload.get("tags", []))
-        editor.fill(caption.strip())
+        if self._verified_hotspot and self._verified_hotspot['title'] in editor.inner_text():
+            # Retain a natively inserted topic chip when the portal supplies one.
+            editor.press('Control+Home')
+            self.page.keyboard.insert_text(caption.strip() + ' ')
+        else:
+            editor.fill(caption.strip())
         self.page.get_by_text("为作品添加补充说明", exact=True).locator("..").locator("input").click()
         self.page.locator(".ant-select-item-option").filter(has_text="内容为AI生成").click()
+        self._select_editor_topic(payload)
         cover = self.set_cover(payload)
         location = self.set_publication_location(payload)
         download = self.set_download_permission(payload)
         self.publication_control(payload, payload)
         return {"status": "prepared", "uploaded": True, "upload_evidence": receipt, "ai_disclosure": "内容为AI生成",
                 "download_permission_evidence": download,
-                "location_evidence": location, "cover_evidence": cover,
+                "location_evidence": location, "cover_evidence": cover, "hot_topic": hotspot,
                 "message": "视频、文案、封面及AI声明已准备，已核验禁止下载，等待定时提交"}
 
     def publication_control(self, payload, prepared):
@@ -597,6 +757,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if (address.scheme != "https" or address.hostname != self.portal_host
                 or address.path != "/article/publish/video"):
             raise ValueError("当前不是这条作品的官方发布表单，未点击提交")
+        self._require_topic(prepared)
         self.require_publication_location(prepared)
         self.require_cover(prepared)
         if not self.page.locator('[contenteditable=true]').inner_text().startswith(prepared["title"]):

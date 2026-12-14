@@ -106,3 +106,26 @@ def test_douyin_frame_zero_must_show_both_lines_before_publication(tmp_path, mon
         delivery.require_douyin_title({**variant, 'delivery_quality': {**quality, 'delivery_sha256': 'different'}})
     with pytest.raises(ValueError, match='不能为空'):
         delivery.require_douyin_title({**variant, 'title': '  '})
+
+
+def test_douyin_wide_opening_fits_creator_grid_without_stretching(tmp_path, monkeypatch):
+    from services.factory_cover import render_frame_cover
+    from PIL import ImageDraw
+    monkeypatch.setattr(delivery, 'ensure_memory_available', lambda: None)
+    source, cover, target = (tmp_path / f for f in ('wide.mp4', 'frame.png', 'final.mp4'))
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=960x540:r=24:d=1',
+                    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-threads', '1',
+                    '-c:v', 'libx264', '-c:a', 'aac', str(source)], check=True)
+    design = render_frame_cover(source, '城市科技展现场\n到底有多大？', cover, 'douyin', caption_safe_area=True)
+    left, top, right, bottom = design['title_bounds_normalized']
+    assert .29 < left < .5 < right < .71 and .06 < top < bottom < .40
+    quality = delivery.render_delivery_video(source, cover, target, opening_mode='first_frame_title',
+                                             title_overlay=design['overlay_path'], verify_title=True)
+    assert quality['opening_title']['passed'] and quality['audio_preserved']
+    with Image.open(design['overlay_path']) as layer:
+        # Even a centered outline extending into the cropped sides is unsafe.
+        draw = ImageDraw.Draw(layer)
+        draw.rectangle((256, 92, 704, 98), fill='#090909')
+        layer.save(tmp_path/'clipped.png')
+    with pytest.raises(ValueError, match='3:4'):
+        delivery.verify_opening_title(target, tmp_path/'clipped.png', cover)

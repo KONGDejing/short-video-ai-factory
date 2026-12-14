@@ -51,7 +51,8 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
     with Image.open(frame_path) as frame:
         background = frame.convert("RGBA")
     # Draw in a common coordinate system and scale only the transparent layer.
-    overlay = Image.new("RGBA", (WIDTH, HEIGHT))
+    landscape = platform == 'douyin' and background.width > background.height
+    overlay = Image.new("RGBA", background.size if landscape else (WIDTH, HEIGHT))
     draw = ImageDraw.Draw(overlay)
     title = str(title).strip()
     if not title:
@@ -72,7 +73,7 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
     else:
         # Plain, outlined headline: the original footage remains the background.
         x, fill, stroke = 72, "#ffffff", 6 if platform == 'douyin' else 4
-        if platform == 'douyin':
+        if platform == 'douyin' and not landscape:
             # A restrained translucent backing keeps the real shot visible.
             # There is no common AI illustration or opaque full-screen card.
             backdrop_top = top - 20 if caption_safe_area else 248
@@ -95,7 +96,19 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
             ImageDraw.Draw(glyph).text((20, 20), line, font=font, fill=color,
                                      stroke_width=stroke, stroke_fill='#111111', anchor='lt')
             glyph = glyph.crop(glyph.getbbox())
-            overlay.alpha_composite(glyph, ((WIDTH-glyph.width)//2, y+n*line_height))
+            if landscape:
+                # The creator grid displays a 3:4 center crop, including for
+                # widescreen video. Fit the actual ink without stretching it.
+                h = background.height
+                slot = .14 * h
+                scale = min(.70 * h / glyph.width, .88 * slot / glyph.height)
+                glyph = glyph.resize((round(glyph.width * scale), round(glyph.height * scale)),
+                                     Image.Resampling.LANCZOS)
+                center_y = .23 * h + (n - (len(lines) - 1) / 2) * slot
+                baseline = round(center_y - glyph.height / 2)
+            else:
+                baseline = y + n * line_height
+            overlay.alpha_composite(glyph, ((overlay.width-glyph.width)//2, baseline))
         else:
             draw.text((x, y+n*line_height), line, font=font, fill=color,
                       stroke_width=stroke, stroke_fill="#111111", anchor='lt')
@@ -103,6 +116,10 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
         overlay = overlay.resize(background.size, Image.Resampling.LANCZOS)
     overlay.save(overlay_path)
     Image.alpha_composite(background, overlay).convert("RGB").save(target)
+    bounds = [56 / WIDTH, top / HEIGHT, 944 / WIDTH, bottom / HEIGHT]
+    if landscape:
+        left, top, right, bottom = overlay.getbbox()
+        bounds = [left / overlay.width, top / overlay.height, right / overlay.width, bottom / overlay.height]
     return {"kind": "source_first_frame_with_title", "version": COVER_DESIGN_VERSION,
             "frame_title_version": FRAME_TITLE_VERSION, "platform": platform,
             "visual_basis": "this_original_video_first_frame",
@@ -112,7 +129,7 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
             "title_alignment": "center" if platform in {'douyin', 'kuaishou'} else "left",
             "headline_palette": "cyberpunk" if cyberpunk else "standard",
             'caption_safe_area_version': 1 if caption_safe_area else 0,
-            "title_bounds_normalized": [56 / WIDTH, top / HEIGHT, 944 / WIDTH, bottom / HEIGHT]}
+            "title_bounds_normalized": bounds}
 
 
 def cover_layout(title):

@@ -301,8 +301,11 @@ def _begin_publication(db, item_id, action, platform):
             payload['allow_download'] = False
         if platform == 'douyin':
             payload['owner_attribution'] = (variant.get('delivery_quality') or {}).get('branding_signature')
+        if platform in ('douyin', 'kuaishou'):
             cited = set((item.content or {}).get('source_ids') or (item.brief or {}).get('source_ids') or [])
-            topic = (item.brief or {}).get('douyin_hot_topic') or {}
+            topic = (item.brief or {}).get(f'{platform}_hot_topic') or {}
+            if platform == 'kuaishou' and topic.get('title'):
+                payload['kuaishou_hot_topic'] = topic
             subjects = [topic.get('title'), (item.brief or {}).get('title')]
             subjects.extend(source.get('title') for source in run.sources or []
                             if source.get('id') in cited and source.get('kind') == 'news')

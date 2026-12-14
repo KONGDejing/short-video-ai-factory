@@ -363,6 +363,25 @@ def creator_publishing(publishing, monkeypatch):
     return env
 
 
+def test_hotspot_selection_only_goes_to_its_own_platform(creator_publishing):
+    env = creator_publishing
+    ks_topic = {'title': '城市科技展公布参观人数', 'query': '科技展', 'hotspot_id': '42'}
+    with env.sessions() as db:
+        item = db.get(FactoryItem, env.item_id)
+        item.brief = {**item.brief, 'kuaishou_hot_topic': ks_topic, 'douyin_hot_topic': {'title': '科技展闭幕'}}
+        db.commit()
+        factory_publishing.begin_publication(db, item.id, 'prepare', 'kuaishou')
+        command = env.creator_submit.call_args.args[2]
+        assert command['kuaishou_hot_topic'] == ks_topic
+        assert command['hotspot_subjects'][0] == ks_topic['title']
+        assert '科技展闭幕' not in command['hotspot_subjects']
+        factory_publishing.begin_publication(db, item.id, 'prepare', 'douyin')
+        command = env.creator_submit.call_args.args[2]
+        assert 'kuaishou_hot_topic' not in command
+        assert 'cover_path' not in command
+        assert command['hotspot_subjects'][0] == '科技展闭幕'
+
+
 def test_kuaishou_rejects_stale_frame_after_poster_approval(creator_publishing, monkeypatch, tmp_path):
     from services import factory_cover_art
     env = creator_publishing

@@ -80,6 +80,25 @@ def test_official_receipt_records_submission_without_claiming_publication(monkey
     button.click.assert_called_once()
 
 
+@pytest.mark.parametrize(('submitted_id', 'status'), [('42', 'submitted'), (None, 'linked')])
+def test_kuaishou_topic_evidence_survives_idempotent_receipt_lookup(monkeypatch, tmp_path, submitted_id, status):
+    browser, button = _browser(monkeypatch, tmp_path)
+    browser.platform = 'kuaishou'
+    browser.directory = connector._directories('kuaishou')
+    browser.adapter._verified_hotspot = {
+        'status': 'linked', 'item_id': 'item-1', 'title': '城市科技展闭幕', 'hotspot_id': '42'}
+    browser.adapter._submitted_hotspot_id = submitted_id
+    browser.adapter.wait_for_submission.return_value = {
+        'type': 'api_acceptance', 'success': True, 'code': 1,
+        'url': 'https://cp.kuaishou.com/rest/cp/works/v2/video/pc/submit'}
+    result = browser.publish({'item_id': 'item-1'})
+    topic = result['publication_settings']['hot_topic']
+    assert topic['status'] == status
+    assert result['published'] is False
+    assert browser.publish({'item_id': 'item-1'})['publication_settings']['hot_topic'] == topic
+    button.click.assert_called_once()
+
+
 def test_owner_confirmed_revision_has_separate_receipt_and_remains_idempotent(monkeypatch, tmp_path):
     browser,button=_browser(monkeypatch,tmp_path)
     old={'type':'success_page','url':'https://creator.douyin.com/old','text':'发布成功'}

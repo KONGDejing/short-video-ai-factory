@@ -29,6 +29,13 @@ def verify_opening_title(video, title_overlay, preview):
     h, w = ink.shape
     if ys.max() > .40*h or abs((xs.min()+xs.max())/2 - w/2) > .08*w:
         raise ValueError('首帧标题应在画面中上部居中显示')
+    if w > h:
+        # Check the actual silhouette, including the outline. The 3:4 list
+        # thumbnail crops the sides of landscape video even when centered.
+        left = (w - 3 * h / 4) / 2
+        columns = np.flatnonzero((ink | outline).any(axis=0))
+        if columns[0] < left or columns[-1] >= w - left:
+            raise ValueError('横屏首帧标题超出抖音 3:4 居中缩略图，请缩短标题或缩小字号')
     delta = np.abs(actual - expected[:, :, :3]).mean(axis=2)
     # Test each line separately so a missing second line cannot pass.
     rows = np.unique(ys)

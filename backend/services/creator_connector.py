@@ -372,12 +372,30 @@ def _payload(platform, action, payload):
             result['owner_attribution'] = payload['owner_attribution']
     from services.factory_publication_location import normalize_publication_location
     result['publication_location'] = normalize_publication_location(payload.get('publication_location'))
-    if platform == 'douyin':
+    if platform in ('douyin', 'kuaishou'):
         subjects = payload.get('hotspot_subjects', [])
         if not isinstance(subjects, list) or not all(isinstance(value, str) for value in subjects):
             raise ValueError('热点匹配资料格式无效')
         if 'hotspot_subjects' in payload:
             result['hotspot_subjects'] = [value.strip()[:160] for value in subjects[:6] if value.strip()]
+    if platform == 'kuaishou' and 'kuaishou_hot_topic' in payload:
+        topic = payload['kuaishou_hot_topic']
+        title = topic.get('title') if isinstance(topic, dict) else None
+        if not isinstance(title, str) or not title.isprintable() or not 1 <= len(title.strip()) <= 100:
+            raise ValueError('快手热点标题无效')
+        selected = {'title': title.strip()}
+        if 'query' in topic:
+            query = topic['query']
+            if (not isinstance(query, str) or not query.strip() or len(query) > 10
+                    or query.strip() not in selected['title']):
+                raise ValueError('快手热点搜索词必须取自所选标题，最多10个字')
+            selected['query'] = query.strip()
+        if 'hotspot_id' in topic:
+            identifier = topic['hotspot_id']
+            if not isinstance(identifier, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', identifier):
+                raise ValueError('快手热点编号无效')
+            selected['hotspot_id'] = identifier
+        result['kuaishou_hot_topic'] = selected
     # An older client may still send the Kuaishou poster with a shared MP4.
     if platform != "douyin" and payload.get("cover_path"):
         result["cover_path"] = _media(payload["cover_path"], {".png", ".jpg", ".jpeg"})
@@ -670,9 +688,10 @@ class _Browser:
                     'download_permission_evidence': dict(permission)}
                 if self.platform == 'douyin':
                     publication_settings['owner_attribution'] = self.prepared.get('owner_attribution')
-        if self.platform == 'douyin':
+        if self.platform in ('douyin', 'kuaishou'):
             hotspot = getattr(self.adapter, '_verified_hotspot', None)
-            if isinstance(hotspot, dict) and hotspot.get('status') == 'linked' and hotspot.get('item_id') == item_id:
+            if (isinstance(hotspot, dict) and hotspot.get('item_id') == item_id
+                    and hotspot.get('status') in {'linked', 'route_verified'}):
                 publication_settings['hot_topic'] = dict(hotspot)
         location = getattr(self.adapter, '_verified_location', None)
         if isinstance(location, dict):
@@ -686,6 +705,10 @@ class _Browser:
             if not _valid_evidence(self.platform, evidence):
                 raise ValueError("已点击但缺少官方成功回执，请人工核对，禁止自动重试")
             evidence = {**evidence, "url": _clean_url(evidence["url"])}
+            if self.platform == 'kuaishou' and 'hot_topic' in publication_settings:
+                topic = publication_settings['hot_topic']
+                if getattr(self.adapter, '_submitted_hotspot_id', None) == topic.get('hotspot_id') and topic.get('hotspot_id'):
+                    topic.update(status='submitted', verification_method='official_submit_hotspot_id')
             ledger[ledger_key] = {"status": "submitted", "submitted_at": _now(), "evidence": evidence,
                                'publication_settings': publication_settings}
             _write(self.directory / "submissions.json", ledger)
