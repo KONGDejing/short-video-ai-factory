@@ -247,7 +247,7 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
             raise ValueError('每日保底只允许当前日期的一条已启用任务')
         config['daily_fallback_day'] = day
         config['automatic_crosspost_authorized'] = True
-        config['daily_editorial_brief'] = '每日保底只选一条：优先中国国防科技、航天航空、机器人等有公开新进展且有新鲜真实动态画面的题材。真实新闻和轻松科技传播，不做论文PPT；核实引用，不重复历史作品或画面，开篇有钩子、清晰大字封面、口播与镜头精确对应。'
+        config['daily_editorial_brief'] = '每日保底只选一条：优先中国国防科技、航天航空、机器人等有公开新进展且有新鲜真实动态画面的题材。真实新闻和轻松科技传播，不做论文PPT；核实引用，不重复历史作品或画面，开篇有钩子、字幕水平居中、口播与镜头精确对应。抖音用视频画面，快手用独立大字封面。'
         config['platforms'] = ['douyin', 'kuaishou']
     if owner_requested and (trigger != 'manual' or target_count is None or release_slot_ids or breaking_order):
         raise ValueError('当前按用户通知开工，必须明确本次制作数量，不再定时或热点加产')
@@ -1503,6 +1503,7 @@ def _package(run_id, item_id):
     from services.factory_filenames import safe_filename
     from services.factory_platform_style import platform_style
     from services.factory_cover import COVER_DESIGN_VERSION, FRAME_TITLE_VERSION, frame_title_layout
+    from services.factory_cover_art import approved_editorial_cover
     from services.factory_branding import branding_for
     from services.factory_handoff import HANDOFF_VERSION, build_handoff, handoff_files
     with SessionLocal() as db:
@@ -1565,9 +1566,14 @@ def _package(run_id, item_id):
                     and p.get('source_media_fingerprint') == media.get('fingerprint')
                     and all(p.get(key) and Path(p[key]).is_file() for key in ('cover_path','video_path')))
         def current_package(p):
-            from services.factory_cover_art import approved_editorial_cover
-            poster = approved_editorial_cover(media, item_id)
-            if poster and (p.get('cover_design') or {}).get('sha256') != poster[1]['sha256']:
+            mode = platform_style(p['platform'], shared=shared).get('publication_cover')
+            if (p.get('platform_style') or {}).get('publication_cover') != mode:
+                return False
+            poster = approved_editorial_cover(media, item_id) if mode == 'prefer_editorial_poster' else None
+            stored = p.get('cover_design') or {}
+            if poster and (stored.get('sha256') != poster[1]['sha256'] or p.get('cover_path') != str(poster[0])):
+                return False
+            if not poster and stored.get('kind') == 'original_ai_poster':
                 return False
             return (current_finish(p) and p.get('delivery_layout') == 'platform-zip-v1'
                     and p.get('handoff_version') == HANDOFF_VERSION
@@ -1654,14 +1660,16 @@ def _package(run_id, item_id):
             design_suffix += f'-caption-safe{caption_safe_version}'
         if cyberpunk:
             design_suffix += '-cyberpunk'
-        cover_path = directory / f"{platform}-cover-v{HANDOFF_VERSION}-{design_suffix}.png"
+        preview_path = directory / f"{platform}-cover-v{HANDOFF_VERSION}-{design_suffix}.png"
+        cover_path = preview_path
         reuse_finish = bool(old and current_finish(old))
+        if frame_title:
+            handoff["cover_text"] = content["title"]
         if reuse_finish:
             cover_path = Path(old['cover_path'])
             cover_design = old['cover_design'].get('opening_design', old['cover_design'])
         elif frame_title:
             from services.factory_cover import render_frame_cover
-            handoff["cover_text"] = content["title"]
             cover_options = {'caption_safe_area': True} if caption_safe_version else {}
             if cyberpunk:
                 cover_options['cyberpunk'] = True
@@ -1673,7 +1681,7 @@ def _package(run_id, item_id):
             cover_design = render_cover({**content, "cover_text": handoff["cover_text"], "platform_style": style}, cover_path)
         from services.factory_delivery_video import render_delivery_video
         delivery_video = directory / f"{platform}-complete-v{HANDOFF_VERSION}-{design_suffix}.mp4"
-        finish_options = {"opening_mode": "first_frame_title", "title_overlay": cover_design["overlay_path"]} if frame_title else {}
+        finish_options = {"opening_mode": "first_frame_title", "title_overlay": cover_design["overlay_path"]} if frame_title and not reuse_finish else {}
         if caption_safe_version:
             finish_options['caption_safe_area_version'] = caption_safe_version
         if platform == 'douyin' or shared:
@@ -1681,6 +1689,7 @@ def _package(run_id, item_id):
             finish_options.update(persistent_title=not paper_style, branding=brand,
                                   attribution_y=1760 if paper_style else 1420 if caption_safe_version else 700)
         shared_master = next((p for p in packages if p['platform'] == 'douyin'), None) if owner_preview else None
+        reused_cover = shared_master or (old if reuse_finish else None)
         if shared_master:
             delivery_video = Path(shared_master['video_path'])
             delivery_quality = shared_master['delivery_quality']
@@ -1691,11 +1700,18 @@ def _package(run_id, item_id):
             delivery_quality = render_delivery_video(media["video_path"], cover_path, delivery_video, **finish_options)
         # A reviewed poster changes the publication cover only. Keep the motion
         # title overlay and the exported video independent of this artwork.
-        from services.factory_cover_art import approved_editorial_cover
-        poster = approved_editorial_cover(media, item_id)
+        poster = (approved_editorial_cover(media, item_id)
+                  if style.get('publication_cover') == 'prefer_editorial_poster' else None)
         if poster:
             cover_path, poster_design = poster
             cover_design = {**poster_design, 'opening_design': cover_design}
+            handoff['cover_text'] = poster_design['text_rendered']
+        elif reused_cover and (reused_cover.get('cover_design') or {}).get('kind') == 'original_ai_poster':
+            # Recover a local preview from the approved MP4 when repacking an
+            # older shared-poster delivery. Never replace the approved master.
+            from services.factory_media import _run
+            cover_path = preview_path
+            _run(['ffmpeg', '-y', '-v', 'error', '-i', str(delivery_video), '-frames:v', '1', str(cover_path)])
         manifest = {**{k: v for k, v in variant.items() if k not in {"path", "download_url", "copy_path", "copy_url", "publication_job_id", "cover_path", "video_path"}}, "status": "package_ready", "published": False,
                     "handoff_version": HANDOFF_VERSION, "manual_handoff": handoff, "video_filename": video_filename, "delivery_layout": "platform-zip-v1",
                     "delivery_quality": delivery_quality, "platform_style": style,
@@ -1708,7 +1724,8 @@ def _package(run_id, item_id):
         temp = path.with_suffix(".zip.tmp")
         texts = handoff_files(handoff)
         with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-            archive.write(cover_path, "cover" + cover_path.suffix.lower())
+            if platform != 'douyin':
+                archive.write(cover_path, "cover" + cover_path.suffix.lower())
             for key, name in (("video_path", video_filename), ("audio_path", "audio.mp3"), ("subtitle_path", "subtitles.ass")):
                 archive.write(delivery_video if key == "video_path" else media[key], name)
             archive.writestr("metadata.json", json.dumps(manifest, ensure_ascii=False, indent=2))

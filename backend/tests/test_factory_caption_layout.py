@@ -69,7 +69,8 @@ def test_decoded_ass_text_clears_bottom_description_and_right_controls(tmp_path)
     frame=np.frombuffer(data,dtype=np.uint8).reshape((1920,1080,3))
     y,x=np.where(frame.min(axis=2)>180)
     assert len(y)>1000
-    assert y.max()<1400 and x.max()<900 and x.min()>=70
+    assert y.max()<1400 and x.max()<880 and x.min()>=200
+    assert abs((x.min()+x.max()) / 2 - 540) <= 5
     # Simulated app controls/description must leave every caption pixel intact.
     masked=frame.copy();masked[1450:]=0;masked[650:1450,920:]=0
     assert np.array_equal(frame,masked)

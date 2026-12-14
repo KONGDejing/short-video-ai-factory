@@ -378,7 +378,8 @@ def _payload(platform, action, payload):
             raise ValueError('热点匹配资料格式无效')
         if 'hotspot_subjects' in payload:
             result['hotspot_subjects'] = [value.strip()[:160] for value in subjects[:6] if value.strip()]
-    if payload.get("cover_path"):
+    # An older client may still send the Kuaishou poster with a shared MP4.
+    if platform != "douyin" and payload.get("cover_path"):
         result["cover_path"] = _media(payload["cover_path"], {".png", ".jpg", ".jpeg"})
     result.update(revision_fields)
     return result

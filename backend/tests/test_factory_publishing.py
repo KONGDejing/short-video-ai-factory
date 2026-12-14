@@ -362,6 +362,19 @@ def creator_publishing(publishing, monkeypatch):
     return env
 
 
+def test_kuaishou_rejects_stale_frame_after_poster_approval(creator_publishing, monkeypatch, tmp_path):
+    from services import factory_cover_art
+    env = creator_publishing
+    monkeypatch.setattr(factory_cover_art, 'approved_editorial_cover', lambda *_: (tmp_path / 'poster.png', {}))
+    with env.sessions() as db:
+        item = db.get(FactoryItem, env.item_id)
+        item.media = {**item.media, 'editorial_cover': {'reviewed': True}}
+        db.commit()
+        with pytest.raises(ValueError, match='快手发布包封面与本条定稿不一致'):
+            factory_publishing.begin_publication(db, item.id, 'prepare', 'kuaishou')
+        env.creator_submit.assert_not_called()
+
+
 def _creator_prepared(env, db, platform="douyin"):
     job = factory_publishing.begin_publication(db, env.item_id, "prepare", platform=platform)
     env.results[job.command_id] = {"platform": platform, "status": "prepared", "message": "Test prepared",
@@ -602,7 +615,11 @@ def test_automatic_platform_uses_final_export_and_ai_disclosure(distribution_pub
             assert platform == destination
             env.creator_submit.assert_called_once()
         assert action == 'prepare'
-        assert payload['video_path'] == str(final) and payload['cover_path'] == str(cover)
+        assert payload['video_path'] == str(final)
+        if destination == 'douyin':
+            assert 'cover_path' not in payload
+        else:
+            assert payload['cover_path'] == str(cover)
         assert payload['ai_generated'] is True and '内容由AI生成' in payload['caption']
         if destination in {'douyin', 'kuaishou'}:
             assert '来源央视军事' in payload['caption']

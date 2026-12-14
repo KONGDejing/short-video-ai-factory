@@ -426,7 +426,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
         disclosure = self.page.locator("label.semi-radio").filter(has_text="内容由AI生成")
         disclosure.click()
         # This portal reuses name="default" across unrelated radio groups.
-        # Native checked can be cleared by the cover settings while Semi's
+        # Native checked can be cleared by other controls while Semi's
         # controlled AI choice remains selected. Verify the observed official
         # selected state, then also require the saved AI label before submit.
         try:
@@ -434,20 +434,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
         except AssertionError as exc:
             raise ValueError("官方AI生成声明未选中，停止准备，不会提交") from exc
         self.page.get_by_role("button", name="确定", exact=True).click()
-        if payload.get("cover_path"):
-            self.page.get_by_text("选择封面", exact=True).first.click()
-            self.page.locator("input.semi-upload-hidden-input").last.set_input_files(payload["cover_path"])
-            done = self.page.get_by_role("button", name="完成", exact=True)
-            deadline = time.monotonic() + 45
-            while not done.is_enabled() and time.monotonic() < deadline:
-                self.page.wait_for_timeout(500)
-            done.click()
-            skip = self.page.get_by_text("暂不设置", exact=True)
-            try:
-                skip.wait_for(state="visible", timeout=5000)
-                skip.click()
-            except BrowserTimeout:
-                pass
+        # Keep Douyin's native video frame, even for an older queued payload.
         self._prepared_title = payload["title"]
         location = self.set_publication_location(payload)
         download = self.set_download_permission(payload)
@@ -455,7 +442,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
         return {"status": "prepared", "uploaded": True, "ai_disclosure": "内容由AI生成", "location_evidence": location,
                 "download_permission_evidence": download,
                 'hot_topic': self._verified_hotspot or hotspot,
-                "message": "视频、文案、封面、AI声明及禁止下载已核验，等待定时提交"}
+                "message": "视频、文案、AI声明及禁止下载已核验，封面沿用平台视频画面，等待提交"}
 
     def publication_control(self, payload, prepared):
         paths = {'/creator-micro/content/post/video'}

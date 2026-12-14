@@ -256,18 +256,23 @@ def _begin_publication(db, item_id, action, platform):
         step = "上传" if action == "prepare" else "发布"
         raise ValueError(f"{platform_name}{step}页面尚未完成真实联调，未创建操作任务")
     ensure_memory_available()
-    if platform == 'douyin' or (item.brief.get('distribution') or {}).get('release_plan'):
+    if platform == 'douyin':
+        if not variant.get('video_path'):
+            raise ValueError('抖音必须使用平台最终成片')
+        require_owner_attribution(variant)
+    elif (item.brief.get('distribution') or {}).get('release_plan') or platform == 'kuaishou':
         if not (variant.get('video_path') and variant.get('cover_path')):
             raise ValueError('必须使用平台最终成片与定稿封面')
-        if platform == 'douyin':
-            require_owner_attribution(variant)
+        if platform == 'kuaishou' and item.media.get('editorial_cover'):
+            from services.factory_cover_art import approved_editorial_cover
+            poster_path, _ = approved_editorial_cover(item.media, item.id)
+            if Path(variant['cover_path']).resolve() != poster_path:
+                raise ValueError('快手发布包封面与本条定稿不一致，请重新打包')
     payload = {"item_id": item.id}
     revision = submission_revision(item.media, platform)
     if revision:
         payload['submission_revision'] = revision
     if action == "prepare":
-        if platform in {"douyin", "kuaishou"} and not (variant.get("video_path") and variant.get("cover_path")):
-            raise ValueError(f"{platform_name}必须上传最终交付成片与定稿封面，请先完成平台打包")
         caption = variant.get("caption", "")
         tags = variant.get('tags', [])
         if platform == 'douyin':
@@ -284,8 +289,9 @@ def _begin_publication(db, item_id, action, platform):
             if platform == 'kuaishou':
                 tags = tags[:4]
         payload.update(video_path=variant.get("video_path") or item.media["video_path"],
-                       cover_path=variant.get("cover_path") or item.media["cover_path"],
                        title=variant["title"], caption=caption, tags=tags, ai_generated=True)
+        if platform != 'douyin':
+            payload['cover_path'] = variant.get('cover_path') or item.media['cover_path']
         from services.factory_publication_location import resolve_publication_location
         payload['publication_location'] = resolve_publication_location(item, run)
         if platform == 'douyin':

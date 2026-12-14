@@ -58,11 +58,15 @@ def build_handoff(content, variant, distribution=None, publication_warning=None)
         raise ValueError("平台定稿必须包含 platform、title、caption 和 tags，不能凭空补写发布事实")
     if distribution is not None and not isinstance(distribution, dict):
         raise ValueError("发行分配必须是包含唯一 platform 的对象")
-    route = {key: deepcopy(distribution[key]) for key in ("platform", "day", "timezone", "reason", "policy", "manual_platforms", "douyin_selected", "kuaishou_selected", "kuaishou_auto_policy", "editor_id")
+    route = {key: deepcopy(distribution[key]) for key in ("platform", "day", "timezone", "reason", "policy", "manual_platforms", "required_platforms", "douyin_selected", "kuaishou_selected", "kuaishou_auto_policy", "editor_id")
              if distribution and distribution.get(key) is not None}
     from services.factory_editorial_policy import POLICY
+    from services.factory_owner_workflow import PLATFORMS, POLICY as OWNER_POLICY
     new_policy = route.get('policy') == POLICY
-    if new_policy:
+    if route.get('policy') == OWNER_POLICY:
+        if platform not in PLATFORMS or set(route.get('required_platforms', [])) != set(PLATFORMS):
+            raise ValueError('预览交付仅支持抖音与快手共用成片')
+    elif new_policy:
         allowed = set(route.get('manual_platforms', [])) | {'douyin'}  # A copy is not publication authorization.
         if platform not in allowed:
             raise ValueError('平台不在本条人工交付或抖音预选范围内')
@@ -112,6 +116,12 @@ def build_handoff(content, variant, distribution=None, publication_warning=None)
         '本人记录作品链接和实际发布状态；package_ready只表示素材齐全，不代表平台已接收。',
         '互动模板仅用于本人置顶或回复收到的真实留言。',
     ]
+    if route.get('policy') == OWNER_POLICY:
+        steps[:2] = [f'本包提供{name}专用文案，抖音与快手共用同一成片。投稿前核对用户确认和平台回执。']
+    if platform == 'douyin':
+        steps.insert(4, '抖音沿用视频画面，不另传封面图片。')
+    elif platform == 'kuaishou':
+        steps.insert(4, '快手单独上传本条封面，确认选中的图片和大标题与定稿一致。')
     return {
         "version": HANDOFF_VERSION, "platform": platform, "title": title, "caption": caption, "tags": tags,
         "description": description,

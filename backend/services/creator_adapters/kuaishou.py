@@ -245,6 +245,23 @@ class Adapter(SubmissionWatch, BaseAdapter):
         except Exception:
             return False
 
+    def _open_cover_editor(self):
+        # The first click can be lost when the official uploader replaces the
+        # initial preview. Only retry opening an absent dialog, never saving
+        # the file or submitting the video.
+        tab = self.page.get_by_text('上传封面', exact=True)
+        for attempt in range(3):
+            if tab.is_visible():
+                return tab
+            if not self.page.locator('[role="dialog"]:visible, .ant-modal:visible').count():
+                self.page.locator('[class*="default-cover"]').first.click(timeout=8000)
+            try:
+                tab.wait_for(state='visible', timeout=5000)
+                return tab
+            except BrowserTimeout:
+                if attempt == 2:
+                    raise
+
     def set_cover(self, payload):
         from services.factory_branding import file_sha256
         import hashlib
@@ -260,10 +277,10 @@ class Adapter(SubmissionWatch, BaseAdapter):
         try:
             # The form's hidden input can upload a file without selecting it.
             # Use the visible official upload tab and commit its crop instead.
-            self.page.locator('[class*="default-cover"]').first.click()
+            tab = self._open_cover_editor()
             stage = '切换上传封面'
-            tab = self.page.get_by_text('上传封面', exact=True)
             tab.click()
+            stage = '选择原始比例'
             self.page.get_by_text('原始比例', exact=True).click()
             clear = self.visible([self.page.get_by_text('清空上传', exact=True)])
             if clear is not None:

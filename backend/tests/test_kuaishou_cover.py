@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from services.creator_adapters.kuaishou import Adapter
+from services.creator_adapters.kuaishou import Adapter, BrowserTimeout
 
 
 URL = 'https://cp.kuaishou.com/rest/cp/works/v2/video/pc/upload/cover/upload'
@@ -56,6 +56,32 @@ def test_applied_cover_is_bound_to_file_item_and_current_loaded_preview(tmp_path
     path.write_bytes(b'changed cover')
     with pytest.raises(ValueError, match='本条作品'):
         client.require_cover(payload)
+
+
+def test_retry_lost_open_click_before_selecting_cover():
+    client = object.__new__(Adapter)
+    client.page = Mock()
+    tab = client.page.get_by_text.return_value
+    tab.is_visible.return_value = False
+    tab.wait_for.side_effect = [BrowserTimeout('editor re-render'), None]
+    client.page.locator.return_value.count.return_value = 0
+    assert client._open_cover_editor() is tab
+    assert client.page.locator.return_value.first.click.call_count == 2
+    tab.click.assert_not_called()
+
+
+def test_unknown_modal_blocks_cover_selection_without_clicking_through():
+    client = object.__new__(Adapter)
+    client.page = Mock()
+    tab = client.page.get_by_text.return_value
+    tab.is_visible.return_value = False
+    tab.wait_for.side_effect = BrowserTimeout('no upload tab')
+    client.page.locator.return_value.count.return_value = 1
+    with pytest.raises(BrowserTimeout):
+        client._open_cover_editor()
+    assert tab.wait_for.call_count == 3
+    client.page.locator.return_value.first.click.assert_not_called()
+    tab.click.assert_not_called()
 
 
 @pytest.mark.parametrize('value', [None, True, '', 'blob:temporary'])

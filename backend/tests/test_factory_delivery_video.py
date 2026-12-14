@@ -69,7 +69,7 @@ def test_real_first_frame_title_keeps_moving_footage_and_audio(tmp_path, monkeyp
 
 def test_douyin_title_lines_are_centered_in_actual_overlay_pixels(tmp_path):
     import numpy as np
-    from services.factory_cover import render_frame_cover
+    from services.factory_cover import FRAME_TITLE_VERSION, render_frame_cover
     source=tmp_path/'source.mp4';cover=tmp_path/'cover.png'
     subprocess.run(['ffmpeg','-y','-v','error','-f','lavfi','-i',
                     'color=black:s=270x480:r=24:d=0.2','-c:v','libx264','-threads','1',str(source)],check=True)
@@ -84,4 +84,4 @@ def test_douyin_title_lines_are_centered_in_actual_overlay_pixels(tmp_path):
         # PIL centers using typographic advance; punctuation's ink can differ slightly.
         assert abs((xs.min()+xs.max())/2-pixels.shape[1]/2)<4
     assert design['title_alignment']=='center'
-    assert design['frame_title_version']==3
+    assert design['frame_title_version']==FRAME_TITLE_VERSION

@@ -87,8 +87,8 @@ def test_caption_moves_at_the_exact_picture_cut_without_rewording(tmp_path):
         ('0:00:04.00', '0:00:06.00', 'Narration')]
     displayed = montage.read_subtitle_cues(path)
     assert all(montage._compact(c['text']) == montage._compact(text) for c in displayed)
-    assert r'\pos(480,1080)' in events[1][-1]
-    assert r'\pos(480,1080)' not in events[0][-1]
+    assert r'\pos(540,1080)' in events[1][-1]
+    assert r'\pos(540,1080)' not in events[0][-1]
     assert r'\pos(54,1640)' in content and r'\pos(54,1678)' in content
     assert result['subtitle_quality']['subtitle_rendered_event_count'] == 3
     assert result['subtitle_quality']['caption_safe_area']['bottom'] == 1380

@@ -19,8 +19,9 @@ def narration_display_text(text):
 CAPTION_SAFE_AREA_VERSION = 1
 CYBERPUNK_STYLES = {'cyberpunk_news', 'cyberpunk_news_focus', 'cyberpunk_paper'}
 SAFE_STYLES = {'science_editorial_safe_v3', 'science_editorial_focus_safe_v3', 'cyberpunk_news', 'cyberpunk_news_focus'}
-CAPTION_LEFT = 80
+CAPTION_CENTER_X = 1080 // 2
 CAPTION_RIGHT = 880
+CAPTION_LEFT = 2 * CAPTION_CENTER_X - CAPTION_RIGHT
 CAPTION_BOTTOM = 1380
 CAPTION_FONT = 52
 CAPTION_MAX_LINES = 3
@@ -64,6 +65,7 @@ def safe_caption_lines(text):
 
 def caption_safety():
     return {'version': CAPTION_SAFE_AREA_VERSION, 'left': CAPTION_LEFT, 'right': CAPTION_RIGHT,
+            'center_x': CAPTION_CENTER_X,
             'bottom': CAPTION_BOTTOM, 'bottom_reserved': 1920-CAPTION_BOTTOM,
             'right_reserved': 1080-CAPTION_RIGHT, 'max_lines': CAPTION_MAX_LINES,
             'scope': '项目保守排版；用于避让常规底部文案及右侧按钮，不是官方界面实测或展开评论层保证。'}

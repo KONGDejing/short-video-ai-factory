@@ -197,6 +197,8 @@ def authorize_cover_replacement(db, item_id, platform, cover_path, *, confirmati
     from services.factory_branding import file_sha256
     from services.factory_submission_revision import submission_revision
 
+    if platform == 'douyin':
+        raise ValueError('抖音沿用视频画面，不支持独立封面重发')
     if (not confirmation.strip() or platform not in connector.REPLACEMENT_MANAGE_PAGES
             or not connector._valid_withdrawal_evidence(platform, official_withdrawal)):
         raise ValueError('需要明确的换封面授权和官方下架证据')

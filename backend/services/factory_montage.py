@@ -17,7 +17,8 @@ import tempfile
 import time
 from typing import Any
 from services.factory_resources import ensure_memory_available, MemoryPressure
-from services.factory_caption_layout import CYBERPUNK_STYLES, SAFE_STYLES, caption_safety, safe_caption_lines, narration_display_text
+from services.factory_caption_layout import (CAPTION_CENTER_X, CAPTION_LEFT, CYBERPUNK_STYLES, SAFE_STYLES,
+                                             caption_safety, safe_caption_lines, narration_display_text)
 
 from services.factory_media import (
     FPS, HEIGHT, WIDTH, _ass_escape, _ass_time, _duration, _font, _probe, _run,
@@ -625,7 +626,7 @@ def _render_paper_shot(asset, shot, target):
           "-an", "-t", str(shot["duration"]), "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "20", str(target)], timeout=240)
 
 
-SUBTITLE_ALGORITHM_VERSION = 3
+SUBTITLE_ALGORITHM_VERSION = 4
 SUBTITLE_TIMING_METHOD = "approved_script_punctuation_with_original_cue_character_interpolation_and_scene_clipping; not_word_level_ASR"
 
 
@@ -767,7 +768,7 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
              "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     if safe:
         lines = [line.replace('Style: Narration,Noto Sans CJK SC,48,', 'Style: Narration,Noto Sans CJK SC,52,')
-                 .replace('1,2,0,2,90,90,225,1', '1,3,1,2,80,200,540,1') for line in lines]
+                 .replace('1,2,0,2,90,90,225,1', f'1,3,1,2,{CAPTION_LEFT},{CAPTION_LEFT},540,1') for line in lines]
     if style in CYBERPUNK_STYLES:
         lines = [line.replace('&H00D1F0A0', '&H00F2E740') for line in lines]
     portrait_shots = [(_uses_portrait_layout(assets[s['asset_id']], s, style), s) for s in plan]
@@ -776,7 +777,7 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
         # A translucent text-sized box keeps narration readable above the
         # source's lower captions without putting a panel over its top logo.
         lines.insert(lines.index('[Events]') - 1,
-                     'Style: NarrationPortrait,Noto Sans CJK SC,52,&H00FFFFFF,&H000000FF,&H60000000,&H60000000,1,0,0,0,100,100,0,0,3,6,0,2,80,200,840,1')
+                     f'Style: NarrationPortrait,Noto Sans CJK SC,52,&H00FFFFFF,&H000000FF,&H60000000,&H60000000,1,0,0,0,100,100,0,0,3,6,0,2,{CAPTION_LEFT},{CAPTION_LEFT},840,1')
 
     def add(layer, start, end, style, text):
         lines.append(f"Dialogue: {layer},{_ass_time(start)},{_ass_time(end)},{style},,0,0,0,,{text}")
@@ -804,7 +805,7 @@ def _montage_subtitles(cues: list[dict], plan: list[dict], assets: dict, content
         for start, end, portrait in spans:
             # Keep the same words on screen across a cut; only their placement
             # changes. Do not move the words' audio timing to the next shot.
-            position = r'{\an2\pos(480,' + str(PORTRAIT_CAPTION_BOTTOM) + ')}' if portrait else ''
+            position = rf'{{\an2\pos({CAPTION_CENTER_X},{PORTRAIT_CAPTION_BOTTOM})}}' if portrait else ''
             add(1, start, end, 'NarrationPortrait' if portrait else 'Narration',
                 position + prefix + r"\N".join(_ass_escape(s) for s in wrapped))
             rendered_cue_count += 1

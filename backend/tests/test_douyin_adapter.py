@@ -155,7 +155,8 @@ def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration
     video = tmp_path / 'approved.mp4'
     with video.open('wb') as stream:
         stream.truncate(file_bytes)
-    payload = {'video_path': str(video), 'title': '定稿标题', 'ai_generated': True}
+    payload = {'video_path': str(video), 'title': '定稿标题', 'ai_generated': True,
+               'cover_path': 'stale-shared-poster.png'}
     with patch('services.creator_adapters.douyin.expect') as verify:
         if not selection_confirmed:
             verify.return_value.to_have_class.side_effect = AssertionError('timed out')
@@ -167,6 +168,7 @@ def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration
             assert client.prepare(payload)['ai_disclosure'] == '内容由AI生成'
             client.page.get_by_role.assert_called_once_with('button', name='确定', exact=True)
             client.publication_control.assert_called_once()
+            assert all(c.args[0] != '选择封面' for c in client.page.get_by_text.call_args_list)
         verify.return_value.to_have_class.assert_called_once()
         assert verify.return_value.to_have_class.call_args.kwargs['timeout'] == 5000
         selected_class = verify.return_value.to_have_class.call_args.args[0]

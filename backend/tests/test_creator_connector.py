@@ -318,3 +318,10 @@ def test_inspection_retries_navigation_without_restarting_browser(monkeypatch, t
     browser.adapter.inspect.side_effect = Error('Target page has been closed')
     with pytest.raises(Error, match='closed'):
         browser.inspect()
+
+
+def test_shared_upload_discards_stale_douyin_poster_only(monkeypatch):
+    monkeypatch.setattr(connector, "_media", lambda value, suffixes: value)
+    old = {"item_id": "one", "title": "演示", "video_path": "shared.mp4", "cover_path": "poster.png"}
+    assert "cover_path" not in connector._payload("douyin", "prepare", old)
+    assert connector._payload("kuaishou", "prepare", old)["cover_path"] == "poster.png"

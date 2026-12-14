@@ -515,7 +515,7 @@ def test_archives_contain_manual_handoff_and_only_target_assigned_platform(isola
             assert package["video_filename"] == "AI 工具使用指南：怎样核对边界？.mp4"
             assert Path(package["path"]).is_file()
             with zipfile.ZipFile(package["path"]) as archive:
-                assert {"AI 工具使用指南：怎样核对边界？.mp4", "audio.mp3", "cover.png", "subtitles.ass", "发布文案.txt",
+                assert {"AI 工具使用指南：怎样核对边界？.mp4", "audio.mp3", "subtitles.ass", "发布文案.txt",
                         "互动回复模板.txt", "资料来源.txt", "手动发布说明.txt", "发布标题.txt", "正文描述.txt", "发布平台.txt"}.issubset(archive.namelist())
                 assert "video.mp4" not in archive.namelist()
                 assert archive.read(package["video_filename"]) == b"fixture-only:video.mp4"
@@ -540,7 +540,10 @@ def test_archives_contain_manual_handoff_and_only_target_assigned_platform(isola
                     assert package["cover_design"]["frame_title_version"] == FRAME_TITLE_VERSION
                 else:
                     assert handoff["cover_text"] == f"{package['platform']} 封面文字"
-                assert archive.read("cover.png").decode() == handoff["cover_text"]
+                if package["platform"] == "douyin":
+                    assert "cover.png" not in archive.namelist()
+                else:
+                    assert archive.read("cover.png").decode() == handoff["cover_text"]
                 assert handoff["hooks"][:2] == ["先看原文里的条件。", "这条内容能说明什么？"]
                 assert handoff["pinned_comment"] == "一起对照所列原文。"
                 assert len(handoff["reply_templates"]) >= 3
@@ -1220,3 +1223,57 @@ def test_planning_failure_preserves_approved_deliveries_and_reports_partial(isol
         assert run.report['production']['completed']==1 and run.report['production']['submitted']==0
         assert run.report['blocker']=='真实动态素材尚未补齐'
         assert db.get(FactoryItem,item_id).status=='completed'
+
+
+def test_shared_master_has_one_kuaishou_poster_and_douyin_video_frame(isolated_factory, monkeypatch, tmp_path):
+    from PIL import Image
+    from services import factory_cover_art, factory_branding, factory_owner_workflow
+    monkeypatch.setattr(factory_branding, 'branding_for', lambda platform: {})
+    monkeypatch.setattr(factory_cover_art, '__file__', str(tmp_path / 'backend/services/factory_cover_art.py'))
+    poster = tmp_path / 'backend/storage/factory/poster.png'
+    poster.parent.mkdir(parents=True)
+    Image.new('RGB', (1080, 1440), 'blue').save(poster)
+    content = {'title': '代码造星球', 'script': '用代码绘制的原创画面。', 'sources': [SOURCE]}
+    run_id, item_id = _seed_item(isolated_factory, content=content)
+    media = _package_media(tmp_path / 'media')
+    media['editorial_cover'] = dict(item_id=item_id, path=str(poster), reviewed=True,
+        style=factory_cover_art.STYLE, sha256=factory_branding.file_sha256(poster),
+        headline_lines=['GPT-6.3 Astra', '代码造星球'])
+    factory_service._save_item(item_id, media=media)
+    with isolated_factory() as db:
+        run = db.get(FactoryRun, run_id)
+        run.settings_snapshot = {**run.settings_snapshot, 'distribution_policy': factory_owner_workflow.POLICY}
+        factory_owner_workflow.assign(db, run, '2026-12-14')
+        db.commit()
+    model = Mock(return_value={'platforms': [
+        {'platform': name, 'title': content['title'], 'caption': '演示', 'tags': ['AI']}
+        for name in ('kuaishou', 'douyin')]})
+    monkeypatch.setattr(factory_service, 'call_agent', model)
+    factory_service._package(run_id, item_id)
+    with isolated_factory() as db:
+        item = db.get(FactoryItem, item_id)
+        dy, ks = item.packages
+        assert dy['platform'] == 'douyin' and ks['platform'] == 'kuaishou'
+        assert dy['video_path'] == ks['video_path']
+        assert dy['cover_path'] != ks['cover_path'] == str(poster)
+        assert dy['cover_design']['kind'] == 'source_first_frame_with_title'
+        assert ks['cover_design']['kind'] == 'original_ai_poster'
+        assert ks['manual_handoff']['cover_text'] == 'GPT-6.3 Astra\n代码造星球'
+        with zipfile.ZipFile(dy['path']) as first, zipfile.ZipFile(ks['path']) as second:
+            assert not any(f.startswith('cover.') for f in first.namelist())
+            assert second.read('cover.png') == poster.read_bytes()
+        # A legacy shared poster must be unbound without re-encoding the master.
+        legacy = {**dy, 'cover_path': str(poster), 'platform_style': {},
+                  'cover_design': {**ks['cover_design'], 'opening_design': dy['cover_design']}}
+        item.packages = [legacy, ks]
+        db.commit()
+    extract = Mock()
+    monkeypatch.setattr('services.factory_media._run', extract)
+    factory_service._package(run_id, item_id)
+    extract.assert_called_once()
+    with isolated_factory() as db:
+        fixed, unchanged = db.get(FactoryItem, item_id).packages
+        assert fixed['cover_path'] == dy['cover_path']
+        assert fixed['video_path'] == unchanged['video_path'] == dy['video_path']
+        assert unchanged == ks
+    model.assert_called_once()
