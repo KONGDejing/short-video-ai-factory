@@ -216,32 +216,31 @@ class Adapter(SubmissionWatch, BaseAdapter):
         aspect-ratio check rejects a silently cropped or letterboxed cover.
         """
         import base64
-        from PIL import Image
+        from PIL import Image, ImageChops, ImageStat
         import io
 
-        with Image.open(path) as source:
-            buffer = io.BytesIO()
-            source.convert('RGB').save(buffer, format='PNG')
-        data = 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()
+        # A single browser draw from two different resolutions to 64px
+        # undersamples fine lettering. Read the intrinsic pixels, then use the
+        # same antialiasing filter for both images at the same resolution.
         try:
-            return preview.evaluate("""async (actual, data) => {
-                const expected = new Image(); expected.src = data;
-                await expected.decode();
-                if (!actual.complete || !actual.naturalWidth) return false;
-                if (Math.abs(actual.naturalWidth / actual.naturalHeight /
-                    (expected.naturalWidth / expected.naturalHeight) - 1) > .02) return false;
-                const pixels = image => {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = canvas.height = 64;
-                    const context = canvas.getContext('2d');
-                    context.drawImage(image, 0, 0, 64, 64);
-                    return context.getImageData(0, 0, 64, 64).data;
-                };
-                const a = pixels(actual), b = pixels(expected);
-                let error = 0;
-                for (let i=0; i<a.length; i++) if (i%4 !== 3) error += Math.abs(a[i]-b[i]);
-                return error / (64*64*3*255) <= .04;
-            }""", data) is True
+            raster = preview.evaluate("""img => {
+                if (!img.complete || !img.naturalWidth || !img.naturalHeight ||
+                    img.naturalWidth * img.naturalHeight > 12000000) return null;
+                const canvas = document.createElement('canvas');
+                canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+                canvas.getContext('2d').drawImage(img, 0, 0);
+                return canvas.toDataURL('image/png').split(',')[1];
+            }""")
+            if not isinstance(raster, str) or not raster:
+                return False
+            with Image.open(io.BytesIO(base64.b64decode(raster, validate=True))) as actual, Image.open(path) as expected:
+                if abs((actual.width / actual.height) / (expected.width / expected.height) - 1) > .02:
+                    return False
+                size = (192, 256)
+                a = actual.convert('RGB').resize(size, Image.Resampling.LANCZOS)
+                b = expected.convert('RGB').resize(size, Image.Resampling.LANCZOS)
+                error = sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / (3 * 255)
+                return error <= .04
         except Exception:
             return False
 

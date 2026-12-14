@@ -130,3 +130,33 @@ def test_expected_image_comparison_rejects_unreadable_canvas(tmp_path):
     preview = Mock()
     preview.evaluate.side_effect = RuntimeError('canvas blocked')
     assert Adapter._matches_cover(preview, path) is False
+
+
+def test_cover_comparison_resamples_both_intrinsic_images_consistently(tmp_path):
+    import base64
+    import io
+    from PIL import Image, ImageDraw
+
+    def observed(image):
+        stream = io.BytesIO()
+        image.save(stream, format='PNG')
+        return base64.b64encode(stream.getvalue()).decode()
+
+    path = tmp_path / 'high-detail.png'
+    original = Image.new('RGB', (1086, 1448), 'navy')
+    draw = ImageDraw.Draw(original)
+    for x in range(0, original.width, 9):
+        draw.line((x, 0, x, original.height), fill='white', width=3)
+    draw.rectangle((100, 160, 990, 420), fill='yellow')
+    original.save(path)
+    preview = Mock()
+    rendered = original.resize((960, 1280), Image.Resampling.LANCZOS)
+    preview.evaluate.return_value = observed(rendered)
+    assert Adapter._matches_cover(preview, path)
+    preview.evaluate.return_value = observed(rendered.crop((0, 0, 720, 1280)))
+    assert not Adapter._matches_cover(preview, path)
+    ImageDraw.Draw(rendered).rectangle((85, 140, 880, 380), fill='navy')
+    preview.evaluate.return_value = observed(rendered)
+    assert not Adapter._matches_cover(preview, path)
+    preview.evaluate.return_value = 'invalid data'
+    assert not Adapter._matches_cover(preview, path)
