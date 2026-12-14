@@ -85,3 +85,24 @@ def test_douyin_title_lines_are_centered_in_actual_overlay_pixels(tmp_path):
         assert abs((xs.min()+xs.max())/2-pixels.shape[1]/2)<4
     assert design['title_alignment']=='center'
     assert design['frame_title_version']==FRAME_TITLE_VERSION
+
+
+def test_douyin_frame_zero_must_show_both_lines_before_publication(tmp_path, monkeypatch):
+    from services.factory_cover import render_frame_cover
+    monkeypatch.setattr(delivery, 'ensure_memory_available', lambda: None)
+    source, cover, target = (tmp_path / f for f in ('source.mp4', 'frame.png', 'final.mp4'))
+    subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=540x960:r=24:d=1',
+                    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-threads', '1',
+                    '-c:v', 'libx264', '-c:a', 'aac', str(source)], check=True)
+    design = render_frame_cover(source, '代码造星球\n全程零贴图', cover, 'douyin', caption_safe_area=True)
+    quality = delivery.render_delivery_video(source, cover, target, opening_mode='first_frame_title',
+                    title_overlay=design['overlay_path'], verify_title=True)
+    variant = {'title': '代码造星球', 'delivery_quality': quality}
+    delivery.require_douyin_title(variant)
+    assert quality['opening_title']['frame'] == 0
+    with pytest.raises(ValueError, match='大标题'):
+        delivery.verify_opening_title(source, design['overlay_path'], cover)
+    with pytest.raises(ValueError, match='大标题'):
+        delivery.require_douyin_title({**variant, 'delivery_quality': {**quality, 'delivery_sha256': 'different'}})
+    with pytest.raises(ValueError, match='不能为空'):
+        delivery.require_douyin_title({**variant, 'title': '  '})

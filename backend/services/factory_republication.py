@@ -192,13 +192,27 @@ def authorize_cover_replacement(db, item_id, platform, cover_path, *, confirmati
     Works for manual multi-platform items without a scheduled release slot.
     This authorizes a new ledger revision; it does not submit anything itself.
     """
+    if platform == 'douyin':
+        raise ValueError('抖音沿用视频画面，不支持独立封面重发')
+    return _authorize_platform_replacement(db, item_id, platform, cover_path, confirmation,
+                                           official_withdrawal)
+
+
+def authorize_douyin_title_replacement(db, item_id, revision, *, confirmation, official_withdrawal):
+    """Owner-requested recut with an embedded title, never a standalone poster."""
+    if revision.get('platform') != 'douyin' or not revision.get('cover_path'):
+        raise ValueError('需要提供抖音修正版及其第 0 帧')
+    return _authorize_platform_replacement(db, item_id, 'douyin', revision['cover_path'],
+                                           confirmation, official_withdrawal, revision)
+
+
+def _authorize_platform_replacement(db, item_id, platform, cover_path, confirmation,
+                                    official_withdrawal, revision=None):
     from pathlib import Path
     from PIL import Image
     from services.factory_branding import file_sha256
     from services.factory_submission_revision import submission_revision
 
-    if platform == 'douyin':
-        raise ValueError('抖音沿用视频画面，不支持独立封面重发')
     if (not confirmation.strip() or platform not in connector.REPLACEMENT_MANAGE_PAGES
             or not connector._valid_withdrawal_evidence(platform, official_withdrawal)):
         raise ValueError('需要明确的换封面授权和官方下架证据')
@@ -229,27 +243,55 @@ def authorize_cover_replacement(db, item_id, platform, cover_path, *, confirmati
             raise ValueError('平台仍有正在执行的投稿任务')
         if connector.connection_state(platform).get('prepared_item_id'):
             raise ValueError('平台仍有待提交的上传表单')
-        video_hash = file_sha256(package['video_path'])
-        if video_hash != (package.get('delivery_quality') or {}).get('delivery_sha256'):
-            raise ValueError('本次只允许更换封面，成片必须保持审核版本')
+        replacement = deepcopy(package)
+        if revision is not None:
+            from services.factory_delivery_video import require_douyin_title
+            from services.factory_owner_workflow import POLICY
+            if ((item.brief.get('distribution') or {}).get('policy') != POLICY
+                    or revision.get('old_receipt_title') != package.get('title')
+                    or item.media.get('publication_hold')):
+                raise ValueError('抖音标题修正必须对应原双平台作品且无其他发布阻塞')
+            replacement.update({k: deepcopy(revision[k]) for k in
+                                ('video_path', 'cover_design', 'delivery_quality')})
+            quality = replacement['delivery_quality']
+            require_owner_attribution(replacement)
+            require_douyin_title(replacement)
+            require_caption_safety({'quality': quality}, replacement)
+            if (quality['opening_title']['preview_sha256'] != file_sha256(cover)
+                    or quality.get('passed') is not True or quality.get('audio_preserved') is not True
+                    or quality.get('identical_decoded_frames_total') != 0
+                    or (quality.get('chapter_continuity') or {}).get('passed') is not True
+                    or quality['chapter_continuity'].get('video_sha256') != quality['delivery_sha256']
+                    or quality['delivery_sha256'] == package['delivery_quality']['delivery_sha256']):
+                raise ValueError('抖音标题修正版与首帧、音轨或连续性验收不一致')
+        video_hash = file_sha256(replacement['video_path'])
+        if video_hash != (replacement.get('delivery_quality') or {}).get('delivery_sha256'):
+            raise ValueError('成片必须保持审核版本')
         ledger = connector._ledger(platform)
         previous = ledger.get(item_id, {})
         if previous.get('status') != 'submitted' or previous.get('evidence') != old.result.get('evidence'):
             raise ValueError('连接器回执与原投稿记录不一致')
         auth = {'confirmation': confirmation.strip(), 'confirmed_at': datetime.now(timezone.utc).isoformat(),
                 'submission_revision': 1, 'replacement_sha256': video_hash,
-                'replacement_cover_sha256': file_sha256(cover),
                 'official_withdrawal': deepcopy(official_withdrawal)}
+        if revision is None:
+            auth['replacement_cover_sha256'] = file_sha256(cover)
+            from services.factory_cover_art import approved_editorial_cover
+            poster = approved_editorial_cover(item.media, item_id)
+            replacement['cover_design'] = poster[1] if poster and poster[0] == cover else {
+                'kind': 'owner_approved_cover', 'sha256': file_sha256(cover)}
+        else:
+            auth['kind'] = 'embedded_title'
+            auth['original_sha256'] = package['delivery_quality']['delivery_sha256']
+            # Keep the other platform's package, approval and receipt intact.
+            item.media = {**item.media, 'quality': quality, 'video_path': replacement['video_path'],
+                          'visual_sources': deepcopy(revision['visual_sources']), 'edl_path': revision['edl_path'],
+                          'fingerprint': video_hash, 'cover_path': str(cover), 'local_cleanup': {}}
         for job in jobs:
             if job.action in {'prepare', 'publish'}:
                 job.action += '_r0'
         db.flush()
-        from services.factory_cover_art import approved_editorial_cover
-        poster = approved_editorial_cover(item.media, item_id)
-        design = poster[1] if poster and poster[0] == cover else {
-            'kind': 'owner_approved_cover', 'sha256': file_sha256(cover)}
-        replacement = {**deepcopy(package), 'cover_path': str(cover), 'cover_design': design,
-                       'status': 'package_ready', 'published': False}
+        replacement.update(cover_path=str(cover), status='package_ready', published=False)
         for key in ('publication_job_id', 'submission_evidence', 'publication_error'):
             replacement.pop(key, None)
         item.packages = [replacement if p['platform'] == platform else p for p in item.packages]
@@ -258,7 +300,8 @@ def authorize_cover_replacement(db, item_id, platform, cover_path, *, confirmati
                       'cover_replacements': {**item.media.get('cover_replacements', {}),
                           platform: {'authorization': auth, 'original_package': deepcopy(package), 'old_receipt_id': old.id}}}
         db.add(FactoryEvent(run_id=item.run_id, agent_id='publisher', stage='owner_cover_replacement',
-            status='completed', message='官方已撤下旧作，授权用定稿封面重发；保留原回执和其他平台记录。',
+            status='completed', message=('已撤下抖音旧作，授权重发首帧带标题的修正版。' if revision else
+                                         '官方已撤下旧作，授权用定稿封面重发；保留原回执和其他平台记录。'),
             detail={'item_id': item_id, 'platform': platform, 'old_receipt_id': old.id}))
         connector._write(connector.platform_directory(platform) / 'submissions.json',
                          {**ledger, item_id: {**previous, 'replacement_authorization': auth}})

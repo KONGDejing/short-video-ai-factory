@@ -3,7 +3,7 @@ from copy import deepcopy
 
 PLATFORM_STYLES = {
     'douyin': {'platform': 'douyin', 'name': '抖音', 'accent': '#5ef0c5', 'label': 'AI · 看懂科技变化',
-        'opening_mode': 'first_frame_title', 'opening_brief': '本条真实首帧就是封面背景，主体对应本期人物、机器人、产品或论文证据；叠加中上部大标题，背景从第一秒继续运动。每条独立内容画面，不再使用统一AI品牌图片片头。',
+        'opening_mode': 'first_frame_title', 'opening_brief': '第0帧必须直接看清完整标题，禁止先出空画面、标题淡入或延时。主体对应本期人物、机器人、产品或论文证据；叠加中上部大标题，背景从第一秒继续运动。每条独立内容画面，不再使用统一AI品牌图片片头。',
         'narrative': '先展示真实动作、成果或本期事件→一句具体的新进展或反差→解释2–3个关键原理→用真实结果兑现开头→自然邀请继续关注。开场3秒有具体对象，10秒内说明发生了什么。短句、主动语态、关键数字与对应证据同屏；画面跟随口播对象变化，不把整片做成文字播报。',
         'copy': '短标题直接写出事件主体和已确认的变化；正文简洁给出看点，有真实匹配时参加官方热点。'},
     'xiaohongshu': {'platform': 'xiaohongshu', 'name': '小红书', 'accent': '#ffacb7', 'label': 'AI · 实用科技笔记',

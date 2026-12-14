@@ -100,6 +100,7 @@ def isolated_factory(tmp_path, monkeypatch):
     def fake_complete(source, cover, target, **kwargs):
         Path(target).write_bytes(Path(source).read_bytes())
         return {"cover_integrated": True, "audio_preserved": True,
+                "opening_title": {"passed": kwargs.get("verify_title", False)},
                 "opening_mode": kwargs.get("opening_mode", "brand_card"),
                 "persistent_title": kwargs.get("persistent_title", False)}
     monkeypatch.setattr("services.factory_delivery_video.render_delivery_video", fake_complete)

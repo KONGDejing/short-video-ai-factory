@@ -85,7 +85,19 @@ def require_approval(db, item, platform):
             or approval.get('approved') is not True
             or set(approval.get('platforms', [])) != set(PLATFORMS)):
         raise ValueError('先由用户预览确认，再将同一成片提交抖音和快手')
-    if approval.get('sha256') != master_hash(item):
+    auth = ((item.media.get('cover_replacements') or {}).get(platform) or {}).get('authorization') or {}
+    if platform == 'douyin' and auth.get('kind') == 'embedded_title':
+        from services.creator_connector import replacement_withdrawal_confirmed
+        from services.factory_submission_revision import submission_revision
+        from services.factory_branding import file_sha256
+        path = next((p.get('video_path') for p in item.packages if p['platform'] == platform), None)
+        if (not auth.get('confirmation') or not approval.get('sha256')
+                or auth.get('original_sha256') != approval.get('sha256')
+                or auth.get('submission_revision') != 1 or submission_revision(item.media, platform) != 1
+                or not replacement_withdrawal_confirmed(platform, item.id, auth)
+                or not path or not Path(path).is_file() or file_sha256(path) != auth.get('replacement_sha256')):
+            raise ValueError('抖音首帧标题修正版与撤下记录或重发授权不一致')
+    elif approval.get('sha256') != master_hash(item):
         raise ValueError('成片与用户确认的版本不一致，请重新预览')
     # Preserve same-platform duplicate protection; another item's receipt is
     # never a license to reuse it as a new original.

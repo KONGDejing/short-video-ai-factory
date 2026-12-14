@@ -119,7 +119,7 @@ def build_handoff(content, variant, distribution=None, publication_warning=None)
     if route.get('policy') == OWNER_POLICY:
         steps[:2] = [f'本包提供{name}专用文案，抖音与快手共用同一成片。投稿前核对用户确认和平台回执。']
     if platform == 'douyin':
-        steps.insert(4, '抖音沿用视频画面，不另传封面图片。')
+        steps.insert(4, '抖音开场第0帧就要显示完整大标题。填写作品标题，不另传封面图片。')
     elif platform == 'kuaishou':
         steps.insert(4, '快手单独上传本条封面，确认选中的图片和大标题与定稿一致。')
     return {

@@ -247,7 +247,7 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
             raise ValueError('每日保底只允许当前日期的一条已启用任务')
         config['daily_fallback_day'] = day
         config['automatic_crosspost_authorized'] = True
-        config['daily_editorial_brief'] = '每日保底只选一条：优先中国国防科技、航天航空、机器人等有公开新进展且有新鲜真实动态画面的题材。真实新闻和轻松科技传播，不做论文PPT；核实引用，不重复历史作品或画面，开篇有钩子、字幕水平居中、口播与镜头精确对应。抖音用视频画面，快手用独立大字封面。'
+        config['daily_editorial_brief'] = '每日保底只选一条：优先中国国防科技、航天航空、机器人等有公开新进展且有新鲜真实动态画面的题材。真实新闻和轻松科技传播，不做论文PPT；核实引用，不重复历史作品或画面，开篇有钩子、字幕水平居中、口播与镜头精确对应。抖音视频第0帧必须显示完整大标题，不淡入、不另传图片，快手用独立大字封面。'
         config['platforms'] = ['douyin', 'kuaishou']
     if owner_requested and (trigger != 'manual' or target_count is None or release_slot_ids or breaking_order):
         raise ValueError('当前按用户通知开工，必须明确本次制作数量，不再定时或热点加产')
@@ -1552,6 +1552,8 @@ def _package(run_id, item_id):
             design = stored_design.get('opening_design', stored_design)
             brand = branding_for(p['platform'])
             return (design.get('version') == COVER_DESIGN_VERSION
+                    and (p['platform'] != 'douyin' or
+                         (quality.get('opening_title') or {}).get('passed') is True)
                     and quality.get('caption_safe_area_version', 0) == caption_safe_version
                     and (platform_style(p['platform'], shared=shared).get('opening_mode') != 'first_frame_title'
                          or (design.get('frame_title_version') == FRAME_TITLE_VERSION
@@ -1686,7 +1688,7 @@ def _package(run_id, item_id):
             finish_options['caption_safe_area_version'] = caption_safe_version
         if platform == 'douyin' or shared:
             paper_style = uses_paper_layout(content)
-            finish_options.update(persistent_title=not paper_style, branding=brand,
+            finish_options.update(persistent_title=not paper_style, branding=brand, verify_title=True,
                                   attribution_y=1760 if paper_style else 1420 if caption_safe_version else 700)
         shared_master = next((p for p in packages if p['platform'] == 'douyin'), None) if owner_preview else None
         reused_cover = shared_master or (old if reuse_finish else None)

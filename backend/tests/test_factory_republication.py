@@ -219,3 +219,45 @@ def test_cover_replacement_preserves_other_platform_and_binds_poster(case, tmp_p
     with pytest.raises(ValueError,match='已有重发版本'):
         replacement.authorize_cover_replacement(db,item.id,'kuaishou',cover,
             confirmation='重复',official_withdrawal=proof)
+
+
+def test_douyin_title_replacement_binds_edited_video_without_a_poster(case, tmp_path):
+    from PIL import Image
+    from services.factory_branding import file_sha256
+    from services.factory_owner_workflow import POLICY
+    db, item, _, _ = case
+    db.query(FactoryRelease).delete()
+    old = db.query(FactoryPublication).filter_by(action='publish', platform='douyin').one()
+    item.brief = {'distribution': {'policy': POLICY}}
+    original = {'platform': 'douyin', 'title': '旧作', 'delivery_quality': {'delivery_sha256': 'old'}}
+    ks = {'platform': 'kuaishou', 'status': 'submitted', 'title': '旧作'}
+    item.packages = [original, ks]
+    db.commit()
+    video = tmp_path / 'edited.mp4'
+    video.write_bytes(b'new video with embedded title')
+    frame = tmp_path / 'first.png'
+    Image.new('RGB', (108, 192), 'green').save(frame)
+    sha = file_sha256(video)
+    quality = dict(delivery_sha256=sha, passed=True, identical_decoded_frames_total=0, audio_preserved=True,
+        chapter_continuity={'passed': True, 'video_sha256': sha},
+        opening_title=dict(frame=0, method='decoded_title_pixels_v1', passed=True,
+                           video_sha256=sha, preview_sha256=file_sha256(frame)))
+    recut = dict(platform='douyin', video_path=str(video), old_receipt_title='旧作',
+                 cover_path=str(frame), cover_design={}, edl_path='edited.json', visual_sources=[],
+                 delivery_quality=quality)
+    proof = dict(platform='douyin', item_id=item.id, old_receipt_id=old.id, title='旧作',
+                 checked_at=datetime.now(timezone.utc).isoformat(), type='official_removal',
+                 visibility='removed', url=connector.REPLACEMENT_MANAGE_PAGES['douyin'])
+    for bad in ({**proof, 'old_receipt_id':'wrong'}, {**proof, 'item_id':'wrong'}):
+        with pytest.raises(ValueError, match='下架证据'):
+            replacement.authorize_douyin_title_replacement(db, item.id, recut,
+                        confirmation='撤下旧版重发', official_withdrawal=bad)
+    replacement.authorize_douyin_title_replacement(db, item.id, recut,
+                confirmation='撤下旧版重发', official_withdrawal=proof)
+    assert old.action == 'publish_r0'
+    assert item.packages[1] == ks and item.packages[0]['video_path'] == str(video)
+    assert connector._submission_key('douyin', {'item_id':item.id,'submission_revision':1,
+                                               'video_path':str(video)}) == item.id+':r1'
+    with pytest.raises(ValueError, match='已有重发版本'):
+        replacement.authorize_douyin_title_replacement(db, item.id, recut,
+                    confirmation='重复', official_withdrawal=proof)

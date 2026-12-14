@@ -105,3 +105,30 @@ def test_stale_approval_and_unrelated_hold_are_not_cleared(db, tmp_path):
     item.media = {**item.media, 'publication_hold': '画面来源待补齐'}
     owner.approve_preview(db, item, expected_sha256=owner.master_hash(item))
     assert item.media['publication_hold'] == '画面来源待补齐'
+
+
+def test_douyin_title_revision_only_accepts_authorized_bytes_after_withdrawal(db, tmp_path):
+    from services.factory_branding import file_sha256
+    from services.creator_connector import REPLACEMENT_MANAGE_PAGES
+    _, item, master = preview(db, tmp_path)
+    old_hash = owner.master_hash(item)
+    owner.approve_preview(db, item, expected_sha256=old_hash)
+    revised = tmp_path / 'revised.mp4'
+    revised.write_bytes(b'title-visible-from-frame-zero')
+    item.packages = [{**item.packages[0], 'video_path': str(revised)}, item.packages[1]]
+    proof = dict(type='official_removal', visibility='removed', item_id=item.id, old_receipt_id='old',
+                 platform='douyin', title='原作', checked_at='2026-12-14', url=REPLACEMENT_MANAGE_PAGES['douyin'])
+    auth = dict(kind='embedded_title', confirmation='上传首帧修正版', original_sha256=old_hash,
+                replacement_sha256=file_sha256(revised), submission_revision=1, official_withdrawal=proof)
+    item.media = {**item.media, 'platform_submission_revisions': {'douyin': 1},
+                  'cover_replacements': {'douyin': {'authorization': auth}}}
+    assert owner.require_approval(db, item, 'douyin')
+    with pytest.raises(ValueError):
+        owner.require_approval(db, item, 'kuaishou')
+    proof['item_id'] = 'different'
+    with pytest.raises(ValueError):
+        owner.require_approval(db, item, 'douyin')
+    proof['item_id'] = item.id
+    revised.write_bytes(b'changed again')
+    with pytest.raises(ValueError):
+        owner.require_approval(db, item, 'douyin')

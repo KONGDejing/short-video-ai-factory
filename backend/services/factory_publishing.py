@@ -11,6 +11,7 @@ from services.factory_distribution import guard_publication, RESERVATION_KEY
 from services.factory_release_plan import AI_DISCLOSURE
 from services.factory_platform_policy import require_automation
 from services.factory_branding import require_owner_attribution
+from services.factory_delivery_video import require_douyin_title
 from services.factory_footage_history import require_fresh_publication
 from services.factory_originality import require_independent_news_edit
 from services.factory_submission_revision import submission_revision
@@ -260,6 +261,7 @@ def _begin_publication(db, item_id, action, platform):
         if not variant.get('video_path'):
             raise ValueError('抖音必须使用平台最终成片')
         require_owner_attribution(variant)
+        require_douyin_title(variant)
     elif (item.brief.get('distribution') or {}).get('release_plan') or platform == 'kuaishou':
         if not (variant.get('video_path') and variant.get('cover_path')):
             raise ValueError('必须使用平台最终成片与定稿封面')

@@ -6,7 +6,7 @@ import re
 from services.factory_media import WIDTH, HEIGHT, _font, _wrap
 
 COVER_DESIGN_VERSION = 2
-FRAME_TITLE_VERSION = 4
+FRAME_TITLE_VERSION = 5
 
 
 def frame_title_layout(title, platform, *, caption_safe_area=False):
@@ -60,7 +60,9 @@ def render_frame_cover(source, title, target, platform, *, caption_safe_area=Fal
     font = _font(size, bold=True)
     top, bottom = (330, 680) if platform in {'douyin', 'kuaishou'} else (380, 650)
     if platform == 'douyin' and caption_safe_area:
-        top, bottom = 220, 540
+        # A 3:4 center crop of the 9:16 video removes 240 px from each end.
+        # Keep two full headline lines below the crop, above the moving shot.
+        top, bottom = 280, 568
     if platform == "xiaohongshu":
         backdrop = (19, 19, 41, 242) if cyberpunk else (255, 252, 249, 244)
         draw.rounded_rectangle((56, top, 944, bottom), radius=24, fill=backdrop)
