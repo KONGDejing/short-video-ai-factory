@@ -27,30 +27,6 @@ def test_unverified_cover_response_cannot_unlock_editor(reply):
     assert client._cover_upload_received is False
 
 
-@pytest.mark.parametrize('new_src,loaded,accepted', [
-    ('old-cover', True, True), ('new-cover', False, True), ('new-cover', True, False),
-])
-def test_upload_receipt_without_applied_loaded_preview_stops_publication(tmp_path, new_src, loaded, accepted):
-    client = object.__new__(Adapter)
-    client.page = Mock()
-    client.visible = Mock(return_value=None)
-    old = Mock()
-    old.get_attribute.return_value = 'old-cover'
-    new = Mock()
-    new.get_attribute.return_value = new_src
-    new.evaluate.return_value = loaded
-    client._cover_preview = Mock(side_effect=[old, new])
-    path = tmp_path / 'cover.png'
-    path.write_bytes(b'cover fixture')
-    client.page.locator.return_value.set_input_files.side_effect = (
-        lambda _: client._observe_cover_upload(response()) if accepted else None)
-    with patch('services.creator_adapters.kuaishou.time.monotonic', side_effect=[0, 1, 41]):
-        with pytest.raises(ValueError, match='应用成功'):
-            client.set_cover({'item_id': 'a', 'cover_path': str(path)})
-    assert client._verified_cover is None
-    client.page.remove_listener.assert_called_once_with('response', client._observe_cover_upload)
-
-
 def test_applied_cover_is_bound_to_file_item_and_current_loaded_preview(tmp_path):
     client = object.__new__(Adapter)
     path = tmp_path / 'cover.png'
@@ -90,23 +66,41 @@ def test_unreadable_pixels_never_become_cover_evidence(value):
         Adapter._cover_pixels_digest(preview)
 
 
-def test_form_upload_does_not_open_the_separate_frame_selection_modal(tmp_path):
+@pytest.mark.parametrize('matches,accepted', [(False, True), (True, False), (True, True)])
+def test_visible_upload_tab_confirm_and_expected_image_are_required(tmp_path, matches, accepted):
     client = object.__new__(Adapter)
     client.page = Mock()
-    client.visible = Mock()
-    old, new = Mock(), Mock()
-    old.get_attribute.return_value = 'old-cover'
-    new.get_attribute.return_value = 'blob:applied-cover'
-    new.evaluate.return_value = True
-    client._cover_preview = Mock(side_effect=[old, new])
-    client._cover_pixels_digest = Mock(return_value='1080x1920:' + 'a' * 64)
+    client.visible = Mock(return_value=None)
+    preview = Mock()
+    preview.get_attribute.return_value = 'blob:changed-but-possibly-wrong-frame'
+    client._cover_preview = Mock(return_value=preview)
+    client._matches_cover = Mock(return_value=matches)
+    client._cover_pixels_digest = Mock(return_value='960x1280:' + 'a' * 64)
     path = tmp_path / 'cover.png'
     path.write_bytes(b'cover fixture')
-    client.page.locator.return_value.set_input_files.side_effect = (
-        lambda _: client._observe_cover_upload(response()))
-    result = client.set_cover({'item_id': 'a', 'cover_path': str(path)})
-    assert result['status'] == 'applied'
-    client.page.locator.assert_called_once_with('input[type=file][accept*="image"]')
-    client.page.get_by_role.assert_not_called()
-    client.page.get_by_text.assert_not_called()
-    client.visible.assert_not_called()
+    chooser = Mock()
+    client.page.expect_file_chooser.return_value = Mock(
+        __enter__=Mock(return_value=chooser), __exit__=Mock(return_value=False))
+    chooser.value.set_files.side_effect = lambda _: client._observe_cover_upload(response()) if accepted else None
+    with patch('services.creator_adapters.kuaishou.time.monotonic', side_effect=[0, 1, 41]):
+        if matches and accepted:
+            assert client.set_cover({'item_id': 'a', 'cover_path': str(path)})['status'] == 'applied'
+        else:
+            with pytest.raises(ValueError, match='定稿标题海报'):
+                client.set_cover({'item_id': 'a', 'cover_path': str(path)})
+            assert client._verified_cover is None
+    client.page.get_by_text.assert_any_call('上传封面', exact=True)
+    client.page.get_by_text.assert_any_call('原始比例', exact=True)
+    client.page.get_by_role.assert_any_call('button', name='确认', exact=True)
+    client.page.get_by_text.return_value.wait_for.assert_called_once_with(state='hidden', timeout=180000)
+    chooser.value.set_files.assert_called_once_with(str(path))
+    client.page.remove_listener.assert_called_once_with('response', client._observe_cover_upload)
+
+
+def test_expected_image_comparison_rejects_unreadable_canvas(tmp_path):
+    from PIL import Image
+    path = tmp_path / 'cover.png'
+    Image.new('RGB', (90, 120), 'red').save(path)
+    preview = Mock()
+    preview.evaluate.side_effect = RuntimeError('canvas blocked')
+    assert Adapter._matches_cover(preview, path) is False

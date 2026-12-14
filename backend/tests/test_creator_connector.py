@@ -302,3 +302,19 @@ def test_connector_preserves_explicit_verified_place_without_global_city_overrid
         clean = connector._payload(platform, 'prepare', payload)
         assert clean['publication_location']['name'] == '珠海国际航展中心'
         assert 'requested_publication_city' not in clean
+
+
+def test_inspection_retries_navigation_without_restarting_browser(monkeypatch, tmp_path):
+    from playwright.sync_api import Error
+    browser, _ = _browser(monkeypatch, tmp_path)
+    del browser.inspect  # Exercise the real inspector.
+    browser.adapter = Mock()
+    browser.adapter.page.url = 'https://creator.douyin.com/'
+    browser.adapter.supports_prepare = browser.adapter.supports_publish = True
+    browser.adapter.inspect.side_effect = [Error('Execution context was destroyed'),
+        {'authenticated': True, 'status': 'authenticated', 'display_name': 'owner'}]
+    assert browser.inspect()['authenticated'] is True
+    assert browser.adapter.inspect.call_count == 2
+    browser.adapter.inspect.side_effect = Error('Target page has been closed')
+    with pytest.raises(Error, match='closed'):
+        browser.inspect()

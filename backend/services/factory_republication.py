@@ -184,3 +184,81 @@ def replace_unsubmitted_owner_voice(db, item_id, media, variant, *, owner_approv
             detail={'item_id':item_id,'duration':media['duration'],'voice_name':media['voice_name']}))
         db.commit()
         return item
+
+
+def authorize_cover_replacement(db, item_id, platform, cover_path, *, confirmation, official_withdrawal):
+    """Cover-only repair after observed removal; keep other platforms untouched.
+
+    Works for manual multi-platform items without a scheduled release slot.
+    This authorizes a new ledger revision; it does not submit anything itself.
+    """
+    from pathlib import Path
+    from PIL import Image
+    from services.factory_branding import file_sha256
+    from services.factory_submission_revision import submission_revision
+
+    if (not confirmation.strip() or platform not in connector.REPLACEMENT_MANAGE_PAGES
+            or not connector._valid_withdrawal_evidence(platform, official_withdrawal)):
+        raise ValueError('需要明确的换封面授权和官方下架证据')
+    cover = Path(cover_path).resolve(strict=True)
+    with Image.open(cover) as image:
+        image.verify()
+    publishing.require_automation(platform)
+    publishing.LOCK_DIRECTORY.mkdir(mode=0o700, exist_ok=True)
+    with (publishing.LOCK_DIRECTORY / f'publication-{platform}.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        item = db.get(FactoryItem, item_id)
+        if not item or item.status != 'completed':
+            raise ValueError('仅允许替换已完成成片的封面')
+        if submission_revision(item.media, platform):
+            raise ValueError('已有重发版本，不重复授权')
+        jobs = db.query(FactoryPublication).filter_by(item_id=item_id, platform=platform).all()
+        old = next((j for j in jobs if j.action == 'publish'), None)
+        package = next((p for p in item.packages if p['platform'] == platform), None)
+        if (not old or old.status != 'submitted' or not package
+                or not publishing._valid_evidence(platform, old.result.get('evidence'))):
+            raise ValueError('旧作缺少有效提交回执')
+        if (official_withdrawal['item_id'] != item_id
+                or official_withdrawal['old_receipt_id'] != old.id
+                or official_withdrawal['title'] != package.get('title')):
+            raise ValueError('下架证据与原作品不一致')
+        if db.query(FactoryPublication).filter(FactoryPublication.platform == platform,
+                FactoryPublication.status.in_(['queued', 'running'])).first():
+            raise ValueError('平台仍有正在执行的投稿任务')
+        if connector.connection_state(platform).get('prepared_item_id'):
+            raise ValueError('平台仍有待提交的上传表单')
+        video_hash = file_sha256(package['video_path'])
+        if video_hash != (package.get('delivery_quality') or {}).get('delivery_sha256'):
+            raise ValueError('本次只允许更换封面，成片必须保持审核版本')
+        ledger = connector._ledger(platform)
+        previous = ledger.get(item_id, {})
+        if previous.get('status') != 'submitted' or previous.get('evidence') != old.result.get('evidence'):
+            raise ValueError('连接器回执与原投稿记录不一致')
+        auth = {'confirmation': confirmation.strip(), 'confirmed_at': datetime.now(timezone.utc).isoformat(),
+                'submission_revision': 1, 'replacement_sha256': video_hash,
+                'replacement_cover_sha256': file_sha256(cover),
+                'official_withdrawal': deepcopy(official_withdrawal)}
+        for job in jobs:
+            if job.action in {'prepare', 'publish'}:
+                job.action += '_r0'
+        db.flush()
+        from services.factory_cover_art import approved_editorial_cover
+        poster = approved_editorial_cover(item.media, item_id)
+        design = poster[1] if poster and poster[0] == cover else {
+            'kind': 'owner_approved_cover', 'sha256': file_sha256(cover)}
+        replacement = {**deepcopy(package), 'cover_path': str(cover), 'cover_design': design,
+                       'status': 'package_ready', 'published': False}
+        for key in ('publication_job_id', 'submission_evidence', 'publication_error'):
+            replacement.pop(key, None)
+        item.packages = [replacement if p['platform'] == platform else p for p in item.packages]
+        item.media = {**item.media,
+                      'platform_submission_revisions': {**item.media.get('platform_submission_revisions', {}), platform: 1},
+                      'cover_replacements': {**item.media.get('cover_replacements', {}),
+                          platform: {'authorization': auth, 'original_package': deepcopy(package), 'old_receipt_id': old.id}}}
+        db.add(FactoryEvent(run_id=item.run_id, agent_id='publisher', stage='owner_cover_replacement',
+            status='completed', message='官方已撤下旧作，授权用定稿封面重发；保留原回执和其他平台记录。',
+            detail={'item_id': item_id, 'platform': platform, 'old_receipt_id': old.id}))
+        connector._write(connector.platform_directory(platform) / 'submissions.json',
+                         {**ledger, item_id: {**previous, 'replacement_authorization': auth}})
+        db.commit()
+        return replacement

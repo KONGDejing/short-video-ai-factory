@@ -1547,7 +1547,8 @@ def _package(run_id, item_id):
             existing = [p for p in existing if p['platform'] in platforms]
         def current_finish(p):
             quality = p.get('delivery_quality') or {}
-            design = p.get('cover_design') or {}
+            stored_design = p.get('cover_design') or {}
+            design = stored_design.get('opening_design', stored_design)
             brand = branding_for(p['platform'])
             return (design.get('version') == COVER_DESIGN_VERSION
                     and quality.get('caption_safe_area_version', 0) == caption_safe_version
@@ -1564,6 +1565,10 @@ def _package(run_id, item_id):
                     and p.get('source_media_fingerprint') == media.get('fingerprint')
                     and all(p.get(key) and Path(p[key]).is_file() for key in ('cover_path','video_path')))
         def current_package(p):
+            from services.factory_cover_art import approved_editorial_cover
+            poster = approved_editorial_cover(media, item_id)
+            if poster and (p.get('cover_design') or {}).get('sha256') != poster[1]['sha256']:
+                return False
             return (current_finish(p) and p.get('delivery_layout') == 'platform-zip-v1'
                     and p.get('handoff_version') == HANDOFF_VERSION
                     and p.get('path') and Path(p['path']).is_file()
@@ -1652,7 +1657,8 @@ def _package(run_id, item_id):
         cover_path = directory / f"{platform}-cover-v{HANDOFF_VERSION}-{design_suffix}.png"
         reuse_finish = bool(old and current_finish(old))
         if reuse_finish:
-            cover_path, cover_design = Path(old['cover_path']), old['cover_design']
+            cover_path = Path(old['cover_path'])
+            cover_design = old['cover_design'].get('opening_design', old['cover_design'])
         elif frame_title:
             from services.factory_cover import render_frame_cover
             handoff["cover_text"] = content["title"]
@@ -1683,6 +1689,13 @@ def _package(run_id, item_id):
             delivery_video, delivery_quality = Path(old['video_path']), old['delivery_quality']
         else:
             delivery_quality = render_delivery_video(media["video_path"], cover_path, delivery_video, **finish_options)
+        # A reviewed poster changes the publication cover only. Keep the motion
+        # title overlay and the exported video independent of this artwork.
+        from services.factory_cover_art import approved_editorial_cover
+        poster = approved_editorial_cover(media, item_id)
+        if poster:
+            cover_path, poster_design = poster
+            cover_design = {**poster_design, 'opening_design': cover_design}
         manifest = {**{k: v for k, v in variant.items() if k not in {"path", "download_url", "copy_path", "copy_url", "publication_job_id", "cover_path", "video_path"}}, "status": "package_ready", "published": False,
                     "handoff_version": HANDOFF_VERSION, "manual_handoff": handoff, "video_filename": video_filename, "delivery_layout": "platform-zip-v1",
                     "delivery_quality": delivery_quality, "platform_style": style,
@@ -1695,7 +1708,7 @@ def _package(run_id, item_id):
         temp = path.with_suffix(".zip.tmp")
         texts = handoff_files(handoff)
         with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-            archive.write(cover_path, "cover.png")
+            archive.write(cover_path, "cover" + cover_path.suffix.lower())
             for key, name in (("video_path", video_filename), ("audio_path", "audio.mp3"), ("subtitle_path", "subtitles.ass")):
                 archive.write(delivery_video if key == "video_path" else media[key], name)
             archive.writestr("metadata.json", json.dumps(manifest, ensure_ascii=False, indent=2))

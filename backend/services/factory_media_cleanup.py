@@ -57,7 +57,8 @@ def _receipt(job, item):
     from services.factory_publishing import _valid_evidence
 
     result = job.result or {}
-    revision = (item.media or {}).get('submission_revision', 0)
+    from services.factory_submission_revision import submission_revision
+    revision = submission_revision(item.media, job.platform)
     return (job.action == 'publish' and job.status == 'submitted' and job.platform in PLATFORMS
             and not result.get('submission_uncertain')
             and result.get('item_id', item.id) == item.id and result.get('platform', job.platform) == job.platform
@@ -74,7 +75,7 @@ def _required_receipts(group, runs, jobs, slots, crosspost):
         duration = media.get('duration')
         route = (item.brief or {}).get('distribution') or {}
         if (item.status != 'completed' or run.active_slot or run.status not in {'completed', 'partial'}
-                or media.get('publication_hold')
+                or media.get('publication_hold') or media.get('cover_repair_pending')
                 or run.settings_snapshot.get('production_kind') in {'weekly_papers', 'owner_longform'}
                 or route.get('production_kind') == 'owner_longform'
                 or type(duration) not in (int, float) or not 0 < duration <= 240):

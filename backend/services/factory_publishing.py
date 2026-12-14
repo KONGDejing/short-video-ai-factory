@@ -13,6 +13,7 @@ from services.factory_platform_policy import require_automation
 from services.factory_branding import require_owner_attribution
 from services.factory_footage_history import require_fresh_publication
 from services.factory_originality import require_independent_news_edit
+from services.factory_submission_revision import submission_revision
 
 LOCK_DIRECTORY = Path(__file__).resolve().parents[2] / '.runtime'
 
@@ -95,7 +96,7 @@ def refresh_job(db, job):
     if not isinstance(result, dict):
         result = {"status": "failed", "submission_uncertain": job.action == "publish", "message": "平台返回状态无效，需核对实际结果"}
     item = db.get(FactoryItem, job.item_id)
-    revision = (item.media or {}).get('submission_revision', 0) if item else 0
+    revision = submission_revision(item.media, job.platform) if item else 0
     if (revision and result.get('status') in {'prepared','submitted'}
             and result.get('submission_revision') != revision):
         result = {**result, 'status':'failed', 'submission_uncertain':job.action=='publish',
@@ -113,7 +114,7 @@ def refresh_job(db, job):
         item = db.get(FactoryItem, job.item_id)
         if job.action == 'publish' and job.status == 'submitted' and job.platform in {'douyin', 'kuaishou'}:
             from services.factory_media_cleanup import FLAG
-            item.media = {**(item.media or {}), FLAG: True}
+            item.media = {**(item.media or {}), FLAG: not item.media.get('cover_repair_pending', False)}
         packages = [dict(package) for package in item.packages or []]
         for package in packages:
             if package["platform"] != job.platform:
@@ -128,7 +129,11 @@ def refresh_job(db, job):
             else:
                 package["publication_error"] = result.get("message", "平台任务未完成")
         item.packages = packages
-        if revision and job.action == 'publish':
+        if revision and job.action == 'publish' and job.platform in item.media.get('cover_replacements', {}):
+            replacements = dict(item.media['cover_replacements'])
+            replacements[job.platform] = {**replacements[job.platform], 'status': job.status, 'latest_job_id': job.id}
+            item.media = {**item.media, 'cover_replacements': replacements}
+        elif revision and job.action == 'publish':
             state = {**(item.media.get('caption_replacement') or {}), 'status':job.status,
                      'latest_job_id':job.id, 'latest_result':result}
             item.media = {**item.media, 'caption_replacement':state}
@@ -257,8 +262,9 @@ def _begin_publication(db, item_id, action, platform):
         if platform == 'douyin':
             require_owner_attribution(variant)
     payload = {"item_id": item.id}
-    if item.media.get('submission_revision'):
-        payload['submission_revision'] = item.media['submission_revision']
+    revision = submission_revision(item.media, platform)
+    if revision:
+        payload['submission_revision'] = revision
     if action == "prepare":
         if platform in {"douyin", "kuaishou"} and not (variant.get("video_path") and variant.get("cover_path")):
             raise ValueError(f"{platform_name}必须上传最终交付成片与定稿封面，请先完成平台打包")

@@ -170,3 +170,52 @@ def test_voice_swap_rebinds_only_the_unattempted_revision_and_preserves_old_rece
                      {**connector._ledger('douyin'),item.id+':r1':{'status':'attempting'}})
     with pytest.raises(ValueError,match='已有提交尝试'):
         replacement.replace_unsubmitted_owner_voice(db,item.id,media,variant,owner_approved=True)
+
+
+def test_cover_replacement_preserves_other_platform_and_binds_poster(case, tmp_path):
+    from PIL import Image
+    from services.factory_branding import file_sha256
+    from services.factory_media_cleanup import _receipt
+    from services.factory_submission_revision import submission_revision
+
+    db, item, _, douyin_evidence = case
+    db.query(FactoryRelease).delete()  # Manual cross-posts have no release slot.
+    douyin = db.query(FactoryPublication).filter_by(action='publish', platform='douyin').one()
+    video = tmp_path / 'approved.mp4'; video.write_bytes(b'approved original')
+    cover = tmp_path / 'poster.png'; Image.new('RGB', (90, 120), 'blue').save(cover)
+    evidence = {'type': 'api_acceptance', 'success': True, 'code': 1,
+                'url': 'https://cp.kuaishou.com/rest/cp/works/v2/video/pc/submit'}
+    old = FactoryPublication(item_id=item.id, platform='kuaishou', action='publish',
+                             status='submitted', result={'evidence': evidence})
+    db.add(old)
+    original_douyin = deepcopy(item.packages[0])
+    item.packages = [original_douyin, {'platform': 'kuaishou', 'title': '原标题',
+        'video_path': str(video), 'cover_path': 'old-cover.png',
+        'delivery_quality': {'delivery_sha256': file_sha256(video)}}]
+    db.commit()
+    connector._write(connector._directories('kuaishou')/'submissions.json',
+                     {item.id: {'status': 'submitted', 'evidence': evidence}})
+    proof = {'platform': 'kuaishou', 'item_id': item.id, 'old_receipt_id': old.id,
+             'title': '原标题', 'checked_at': datetime.now(timezone.utc).isoformat(),
+             'type': 'official_removal', 'visibility': 'removed',
+             'url': 'https://cp.kuaishou.com/article/manage/video'}
+    with pytest.raises(ValueError, match='下架证据'):
+        replacement.authorize_cover_replacement(db,item.id,'kuaishou',cover,
+            confirmation='封面修复',official_withdrawal={**proof,'old_receipt_id':'another'})
+    assert old.action == 'publish'
+    replacement.authorize_cover_replacement(db,item.id,'kuaishou',cover,
+        confirmation='用户要求撤下无标题旧版并换封面重发',official_withdrawal=proof)
+    assert old.action == 'publish_r0'
+    assert douyin.action == 'publish' and douyin.result['evidence'] == douyin_evidence
+    assert item.packages[0] == original_douyin and _receipt(douyin, item)
+    assert submission_revision(item.media,'douyin') == 0
+    assert submission_revision(item.media,'kuaishou') == 1
+    payload = {'item_id':item.id,'submission_revision':1,'video_path':str(video),'cover_path':str(cover)}
+    assert connector._submission_key('kuaishou',payload) == item.id+':r1'
+    Image.new('RGB',(90,120),'red').save(cover)
+    with pytest.raises(ValueError, match='封面与授权'):
+        connector._submission_key('kuaishou',payload)
+    assert not _receipt(old,item)
+    with pytest.raises(ValueError,match='已有重发版本'):
+        replacement.authorize_cover_replacement(db,item.id,'kuaishou',cover,
+            confirmation='重复',official_withdrawal=proof)

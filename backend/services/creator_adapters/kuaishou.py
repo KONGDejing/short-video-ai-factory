@@ -208,6 +208,43 @@ class Adapter(SubmissionWatch, BaseAdapter):
             # Do not retain the signed CDN URL or private storage key.
             self._cover_upload_received = True
 
+    @staticmethod
+    def _matches_cover(preview, path):
+        """Compare the selected poster with the approved file, not with itself.
+
+        Downsampling tolerates the official JPEG recompression, while the
+        aspect-ratio check rejects a silently cropped or letterboxed cover.
+        """
+        import base64
+        from PIL import Image
+        import io
+
+        with Image.open(path) as source:
+            buffer = io.BytesIO()
+            source.convert('RGB').save(buffer, format='PNG')
+        data = 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode()
+        try:
+            return preview.evaluate("""async (actual, data) => {
+                const expected = new Image(); expected.src = data;
+                await expected.decode();
+                if (!actual.complete || !actual.naturalWidth) return false;
+                if (Math.abs(actual.naturalWidth / actual.naturalHeight /
+                    (expected.naturalWidth / expected.naturalHeight) - 1) > .02) return false;
+                const pixels = image => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 64;
+                    const context = canvas.getContext('2d');
+                    context.drawImage(image, 0, 0, 64, 64);
+                    return context.getImageData(0, 0, 64, 64).data;
+                };
+                const a = pixels(actual), b = pixels(expected);
+                let error = 0;
+                for (let i=0; i<a.length; i++) if (i%4 !== 3) error += Math.abs(a[i]-b[i]);
+                return error / (64*64*3*255) <= .04;
+            }""", data) is True
+        except Exception:
+            return False
+
     def set_cover(self, payload):
         from services.factory_branding import file_sha256
         import hashlib
@@ -217,34 +254,47 @@ class Adapter(SubmissionWatch, BaseAdapter):
             return None
         path = Path(payload['cover_path'])
         digest = file_sha256(path)
-        before = self._cover_preview()
-        old_src = before.get_attribute('src') if before is not None else None
         self._cover_upload_received = False
         self.page.on('response', self._observe_cover_upload)
+        stage = '打开封面设置'
         try:
-            # This input belongs to the publication form itself. Opening the
-            # separate frame-selection editor leaves an unrelated modal over
-            # the form even after this upload has already applied the image.
-            self.page.locator('input[type=file][accept*="image"]').set_input_files(str(path))
-            self.page.wait_for_timeout(500)
+            # The form's hidden input can upload a file without selecting it.
+            # Use the visible official upload tab and commit its crop instead.
+            self.page.locator('[class*="default-cover"]').first.click()
+            stage = '切换上传封面'
+            tab = self.page.get_by_text('上传封面', exact=True)
+            tab.click()
+            self.page.get_by_text('原始比例', exact=True).click()
+            clear = self.visible([self.page.get_by_text('清空上传', exact=True)])
+            if clear is not None:
+                clear.click()
+            stage = '选择定稿图片'
+            with self.page.expect_file_chooser() as chooser:
+                self.page.get_by_role('button', name='上传图片', exact=True).click()
+            chooser.value.set_files(str(path))
+            stage = '确认保存封面'
+            self.page.get_by_role('button', name='确认', exact=True).click()
+            tab.wait_for(state='hidden', timeout=180000)
             deadline = time.monotonic() + 40
             while time.monotonic() < deadline:
                 preview = self._cover_preview()
                 src = preview.get_attribute('src') if preview is not None else None
-                if (self._cover_upload_received and src and src != old_src
-                        and preview.evaluate('img=>img.complete && img.naturalWidth>0')):
+                if (self._cover_upload_received and src
+                        and self._matches_cover(preview, path)):
                     self._verified_cover = {
                         'status': 'applied', 'item_id': payload['item_id'],
                         'file_sha256': digest,
                         'preview_sha256': hashlib.sha256(src.encode()).hexdigest(),
                         'pixels_sha256': self._cover_pixels_digest(preview),
-                        'method': 'official_upload_receipt_and_changed_loaded_editor_preview',
+                        'method': 'official_upload_tab_confirm_and_expected_image_match',
                     }
                     return dict(self._verified_cover)
                 self.page.wait_for_timeout(250)
+        except BrowserTimeout:
+            raise ValueError(f'快手封面步骤“{stage}”超时，未点击发布') from None
         finally:
             self.page.remove_listener('response', self._observe_cover_upload)
-        raise ValueError('快手封面尚未在官方编辑器中应用成功，未点击发布')
+        raise ValueError('快手封面未与定稿标题海报匹配，未点击发布')
 
     def require_cover(self, payload):
         from services.factory_branding import file_sha256

@@ -426,6 +426,9 @@ def _submission_key(platform, payload):
         from services.factory_branding import file_sha256
         if file_sha256(payload['video_path']) != authorization.get('replacement_sha256'):
             raise ValueError('修正版文件与本人确认重发时的版本不一致，未上传')
+        if authorization.get('replacement_cover_sha256') and (not payload.get('cover_path')
+                or file_sha256(payload['cover_path']) != authorization['replacement_cover_sha256']):
+            raise ValueError('修正版封面与授权定稿不一致，未上传')
     return f'{item_id}:r{revision}'
 
 
@@ -559,7 +562,19 @@ class _Browser:
 
     def inspect(self):
         require_automation(self.platform)
-        value = self.adapter.inspect()
+        from playwright.sync_api import Error as BrowserError
+        for attempt in range(3):
+            try:
+                value = self.adapter.inspect()
+                break
+            except BrowserError as exc:
+                if 'Execution context was destroyed' not in str(exc):
+                    raise
+                if attempt == 2:
+                    value = {'authenticated': False, 'status': 'network_error',
+                             'error': '官方页面正在切换，稍后重新核验'}
+                else:
+                    self.adapter.page.wait_for_timeout(350)
         authenticated = value.get("authenticated") is True
         name = value.get("display_name")
         if not isinstance(name, str) or len(name) > 60 or re.search(r"1[3-9]\d{9}", name):
