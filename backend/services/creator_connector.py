@@ -365,10 +365,10 @@ def _payload(platform, action, payload):
         raise ValueError("正文与标签超过平台连接器长度上限")
     result = {"item_id": item_id, "title": title.strip(), "caption": body, "tags": clean_tags,
               "video_path": _media(payload.get("video_path"), {".mp4", ".mov"}), "ai_generated": True}
-    if platform == 'douyin':
+    if platform in ('douyin', 'kuaishou'):
         # Account policy cannot be relaxed by a stale queue/client payload.
         result['allow_download'] = False
-        if payload.get('owner_attribution'):
+        if platform == 'douyin' and payload.get('owner_attribution'):
             result['owner_attribution'] = payload['owner_attribution']
     from services.factory_publication_location import normalize_publication_location
     result['publication_location'] = normalize_publication_location(payload.get('publication_location'))
@@ -663,12 +663,14 @@ class _Browser:
         self.adapter.start_submission_watch()
         self.submission_attempted = True
         publication_settings = {}
-        if self.platform == 'douyin':
+        if self.platform in ('douyin', 'kuaishou'):
             permission = getattr(self.adapter, '_verified_download', None)
             if isinstance(permission, dict):
                 publication_settings = {'allow_download': False,
-                    'download_permission_evidence': dict(permission),
-                    'owner_attribution': self.prepared.get('owner_attribution')}
+                    'download_permission_evidence': dict(permission)}
+                if self.platform == 'douyin':
+                    publication_settings['owner_attribution'] = self.prepared.get('owner_attribution')
+        if self.platform == 'douyin':
             hotspot = getattr(self.adapter, '_verified_hotspot', None)
             if isinstance(hotspot, dict) and hotspot.get('status') == 'linked' and hotspot.get('item_id') == item_id:
                 publication_settings['hot_topic'] = dict(hotspot)

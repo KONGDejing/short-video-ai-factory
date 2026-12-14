@@ -257,6 +257,10 @@ def test_clock_tech_editor_checks_dated_product_news_and_can_choose_ready_altern
 ])
 def test_clock_space_focus_prioritizes_verified_new_topics_per_platform(
         sessions, monkeypatch, prior_platform, space_ready, major, chosen):
+    # Exercise the opt-in slot policy independently of the current on-demand defaults.
+    policy = service.editorial_policy()
+    policy['production']['space_focus_per_platform']['kuaishou'] = 1
+    monkeypatch.setattr(service, 'editorial_policy', lambda: policy)
     day = "2026-11-27"
     space = source("space", title="Voyager 1 reaches a deep space milestone", kind="news",
                    published_at="2026-11-24", url="https://www.nasa.gov/missions/voyager/fixture/")

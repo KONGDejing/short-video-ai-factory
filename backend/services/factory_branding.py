@@ -27,6 +27,18 @@ def branding_for(platform):
     return {**identity,'signature':digest,'label':'制作：@'+name,'account_label':'抖音号：'+handle}
 
 
+def delivery_branding(platform, *, shared=False):
+    """Use one channel-neutral credit in a shared master, retaining owner verification."""
+    if not shared:
+        return branding_for(platform)
+    owner = branding_for('douyin')
+    if not owner:
+        return {}
+    return {'signature': owner['signature'], 'platform': 'shared',
+            'label': '制作 · AI 科技宣传员', 'display_name': 'AI 科技宣传员',
+            'account_label': '', 'handle': ''}
+
+
 def write_branding_subtitle(brand,duration,target,*,start=0,position_y=700):
     if not 0 <= position_y <= 1830:
         raise ValueError('署名位置超出画面')
@@ -40,12 +52,24 @@ def write_branding_subtitle(brand,duration,target,*,start=0,position_y=700):
            '[V4+ Styles]','Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
            f'Style: Brand,Noto Sans CJK SC,28,&H30FFFFFF,&H000000FF,&H40202020,&H00000000,1,0,0,0,100,100,0,0,1,1,0,7,60,70,{position_y},1','',
            '[Events]','Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text']
-    text=escape(brand['label'])+r'\N{\fs23}'+escape(brand['account_label'])
+    text = escape(brand['label'])
+    if brand['account_label']:
+        text += r'\N{\fs23}' + escape(brand['account_label'])
     lines.append(f'Dialogue: 0,{stamp(start)},{stamp(duration)},Brand,,0,0,0,,{text}')
     Path(target).write_text('\n'.join(lines),encoding='utf-8')
     return {'source_attribution_integrated':True,'branding_signature':brand['signature'],
             'owner_display_name':brand['display_name'],'owner_handle':brand['handle'],
+            'attribution_platform':brand.get('platform'),
             'attribution_scope':'our_script_voice_and_editing; original_footage_sources_remain_credited'}
+
+
+def require_compatible_credit(platform, variant):
+    if platform != 'kuaishou':
+        return
+    quality = variant.get('delivery_quality') or {}
+    if (quality.get('attribution_platform') == 'douyin'
+            or quality.get('branding_signature') and quality.get('attribution_platform') != 'shared'):
+        raise ValueError('快手不能使用抖音专属署名，请重新导出双平台通用署名成片')
 
 
 def require_owner_attribution(variant):

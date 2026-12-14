@@ -118,7 +118,7 @@ def capture(platform):
         policy = analytics_state(platform)
         return {"status": "manual", "platform": policy["platform"], "message": policy["reason"],
                 "automation_enabled": False, "automation": policy, "historical_data_retained": True}
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeout
     from services.factory_resources import ensure_memory_available
     from services.factory_dashboard_metrics import WORK_PAGES, WORK_PATHS, normalize_works
     ensure_memory_available()
@@ -154,19 +154,30 @@ def capture(platform):
                     pass
         try:
             page.on("response", observe)
-            page.goto(url, wait_until="domcontentloaded", timeout=30000)
-            for _ in range(30):
+            timed_out = False
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=50000)
+            except BrowserTimeout:
+                # The dashboard can return its statistics before navigation
+                # finishes. Keep the same visit and do not issue a second request.
+                timed_out = True
+            for _ in range(50):
                 page.wait_for_timeout(500)
-                if len(responses) == 2:
+                if len(responses) == len(PATHS[platform]):
                     break
-            body = page.locator("body").inner_text()
+            try:
+                body = page.locator("body").inner_text(timeout=5000)
+            except BrowserTimeout:
+                body = ""
+                timed_out = True
             try:
                 value = {"status": "connected", **normalize(platform, responses, body)}
             except ValueError:
-                value = {"status": "unavailable", "message": "官方账号统计未返回，保留上次数据"}
+                reason = "官方账号页加载超时" if timed_out else "官方账号统计未完整返回"
+                value = {"status": "unavailable", "message": reason + "，保留上次数据"}
             # One bounded visit per review; never crawl pages or retry logins.
             try:
-                page.goto(WORK_PAGES[platform], wait_until="domcontentloaded", timeout=30000)
+                page.goto(WORK_PAGES[platform], wait_until="domcontentloaded", timeout=45000)
                 for _ in range(30):
                     if work_payload:
                         break
@@ -176,7 +187,11 @@ def capture(platform):
                 value['work_review'] = {'status': 'unavailable', 'message': '官方作品统计未返回，保留上次数据'}
             return value
         finally:
-            page.close()
+            try:
+                page.close()
+            except Exception:
+                # An already disconnected tab must not erase a successful review.
+                pass
 
 
 def save_snapshot(db, platform, data):
@@ -242,8 +257,14 @@ def collect_due(db, now=None):
         db.commit()
         try:
             data = capture(platform)
-        except Exception:
-            data = {'status': 'unavailable', 'message': '本轮核对未完成，请检查登录或网络；保留上次数据，3天后再核对'}
+        except Exception as error:
+            # Never persist raw browser errors, which may contain private URLs.
+            reason = '本轮后台连接或读取失败'
+            if type(error).__name__ == 'TimeoutError':
+                reason = '官方后台连接超时'
+            elif isinstance(error, (OSError, IndexError)):
+                reason = '官方后台浏览器连接不可用'
+            data = {'status': 'unavailable', 'message': reason + '，保留上次数据，3 天后再核对'}
         save_review(db, platform, data, attempt=attempt, collected_at=now)
 
 

@@ -1,4 +1,4 @@
-"""The owner's four-week growth contract and evidence-based employee scorecards."""
+"""Rolling follower targets and evidence-based employee scorecards."""
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -14,17 +14,17 @@ from agents.registry import EDITOR_IDS, DAILY_TARGET
 from services.factory_editorial_policy import POLICY
 
 WEEKS = [
-    {"week": 1, "focus": "建立基线、修复交付，验证150秒样片", "actions": ["同一主题只改变开场方式做对照", "每日核对原始资料、声音与画面", "根据用户提供的官方数据建立基线，保留统计日期"], "decision": "先保证真实完整的交付与数据；样片不过关就返工，不用重复视频凑产量"},
-    {"week": 2, "focus": "优化开头和讲解结构", "actions": ["每个平台至少比较3组同系列内容", "单独比较问题式与结果式开场", "根据评论里的真实疑问补充下一条选题"], "decision": "样本不足就继续收集，不把一次高播放当规律"},
-    {"week": 3, "focus": "形成系列，验证持续关注理由", "actions": ["三位剪辑师共同做科技传播，小影每天3条、小影2和小影3每天各2条，共7条内调整选题", "比较两种自然关注提醒，每次只变一个因素", "B站专题用多个来源解释一个完整问题"], "decision": "同时检查完播与净增粉丝，避免只追播放或堆砌热点"},
-    {"week": 4, "focus": "复核可重复的内容方式", "actions": ["复测表现较好的结构，核对相同统计周期", "停止反复低效且没有明确改进依据的内容套路", "提交四平台月报、遗留问题和下月安排"], "decision": "报告未达标平台与原因，不承诺必然涨粉，不买粉、不互粉冲数"},
+    {"week": 1, "focus": "用真实故事吸引观众", "actions": ["比较不同开场的播放与评论", "记录能引起讨论的具体细节"], "decision": "只比较同一平台、相近发布时间的作品"},
+    {"week": 2, "focus": "改善开场和叙事节奏", "actions": ["前几秒交代关键冲突", "根据评论补充观众想知道的现场细节"], "decision": "优先复测完播与关注同步提高的题材"},
+    {"week": 3, "focus": "让观众有理由再来", "actions": ["从已核实的素材中找出后续故事", "用同系列不同内容测试关注意愿"], "decision": "素材不足时保留选题，避免重复画面"},
+    {"week": 4, "focus": "复盘四周表现", "actions": ["对照两平台的播放与粉丝变化", "保留有证据支持的剪辑改进"], "decision": "数据不全时标记缺口，下一周继续跟进"},
 ]
 RHYTHM = [
-    {"time": "排期开工时", "owner": "老周 / 小探", "task": "按每天7条科技视频筛选有出处和真实画面的候选；小影每天3条、小影2和小影3每天各2条"},
+    {"time": "排期开工时", "owner": "老周 / 小探", "task": "按当次任务筛选有出处和真实画面的候选，安排三位剪辑师分工"},
     {"time": "制作过程中", "owner": "小文 / 三位剪辑师 / 小审", "task": "按步骤交接；脚本、素材对齐或时长不合格时有界返工"},
     {"time": "每30秒", "owner": "老周", "task": "巡检生产、内存、失败和不确定回执，更新问题责任人"},
-    {"time": "收到用户提供的数据后", "owner": "小数", "task": "整理本人提供的官方统计，保留日期、周期与缺失字段；不自动浏览账号后台"},
-    {"time": "各平台发布时段", "owner": "小麦", "task": "按启用平台交付成片和文案。视频任务与小红书长文各自登记，提交保留官方回执。"},
+    {"time": "每3天", "owner": "小数", "task": "核对抖音和快手官方统计，注明数据周期。每周一按已有记录更新目标"},
+    {"time": "各平台发布时段", "owner": "小麦", "task": "核对标题、封面、署名与下载权限，按审核结果分平台保留回执。"},
     {"time": "每周三 / 周六 20:00（长视频规划）", "owner": "小麦 / 小影", "task": "B站保留每周2条6–10分钟专题规划；长视频制作流程就绪后也只交付人工发布包"},
     {"time": "22:30", "owner": "老周", "task": "生成当日事实日报、未解决问题、优化验收与明日安排"},
 ]
@@ -55,7 +55,7 @@ def _delivery_policy(config=None):
         "manual_platforms": ["xiaohongshu", "kuaishou"], "kuaishou_daily_limit": limits.get("kuaishou", 0), "platform_daily_limits": limits,
         "douyin_per_editor": None, "weekly_paper_target": 0, "weekly_paper_weekdays": [], "manual_originals_per_day": target,
         "account_automation_enabled": True, "automated_platforms": list(limits),
-        "analytics_mode": "manual_or_historical"}
+        "analytics_mode": "official_dashboard_every_three_days"}
     if config and config.owner_request_only:
         from services.factory_owner_workflow import POLICY as OWNER_POLICY
         result.update(distribution_policy=OWNER_POLICY, shorts_per_day=None, editor_quotas={},
@@ -417,28 +417,75 @@ def scorecards(db, analytics):
              "improvement": UPGRADES[agent]} for agent, checks in data.items()]
 
 
+def rolling_growth(db, platform, now):
+    """Monday resets the goal using recorded samples only, without a new login."""
+    tz = ZoneInfo("Asia/Shanghai")
+    local = now.astimezone(tz)
+    monday = (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def utc_naive(value):
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    samples = db.query(FactoryAnalyticsSnapshot).filter(
+        FactoryAnalyticsSnapshot.platform == platform, FactoryAnalyticsSnapshot.status == "connected",
+        FactoryAnalyticsSnapshot.collected_at >= utc_naive(monday - timedelta(weeks=4)),
+        FactoryAnalyticsSnapshot.collected_at <= utc_naive(local),
+    ).order_by(FactoryAnalyticsSnapshot.collected_at, FactoryAnalyticsSnapshot.id).all()
+    points = []
+    for row in samples:
+        value = (row.data.get("metrics") or {}).get("followers")
+        if type(value) in (int, float) and math.isfinite(value) and value >= 0 and int(value) == value:
+            points.append((row.collected_at.replace(tzinfo=timezone.utc).astimezone(tz), int(value)))
+
+    weeks = []
+    for delta in range(3, -1, -1):
+        start = monday - timedelta(weeks=delta)
+        end = start + timedelta(weeks=1)
+        # A nearby preceding sample is fixed for the whole week. If the account
+        # missed a review, use its first real reading in the week and disclose it.
+        previous = [p for p in points if start - timedelta(days=3) <= p[0] <= start]
+        during = [p for p in points if start <= p[0] < end]
+        base = previous[-1] if previous else during[0] if during else None
+        last = during[-1] if during else base if delta == 0 else None
+        initial = base[1] if base else None
+        current = last[1] if last else None
+        minimum = (initial * 105 + 99) // 100 if initial else None
+        stretch = (initial * 110 + 99) // 100 if initial else None
+        diff = current - initial if current is not None and initial is not None else None
+        weeks.append({"start": start.date().isoformat(), "end": (end - timedelta(days=1)).date().isoformat(),
+                      "baseline": initial, "baseline_observed_at": base[0].isoformat() if base else None,
+                      "current": current, "observed_at": last[0].isoformat() if last else None,
+                      "minimum": minimum, "stretch": stretch, "change": diff,
+                      "remaining": max(0, minimum - current) if minimum and current is not None else None,
+                      "growth_percent": round(100 * diff / initial, 2) if initial and diff is not None and base != last else None})
+    return {**weeks[-1], "platform": platform, "history": weeks[:-1]}
+
+
 def overview(db, analytics):
+    from services.factory_platform_policy import ANALYTICS_PLATFORMS
     plan = db.get(FactoryGrowthPlan, 1)
     if not plan:
         return None
+    now = datetime.now(timezone.utc)
     targets = []
     for entry in analytics["platforms"]:
-        baseline_entry = plan.baselines.get(entry["platform"], {})
-        baseline = baseline_entry.get("followers")
-        current = entry.get("metrics", {}).get("followers")
-        targets.append({"platform": entry["platform"], "baseline": baseline, "current": current,
-                        "checkpoints": checkpoints(baseline),
-                        "baseline_observed_at": baseline_entry.get("observed_at"),
-                        "bootstrap_note": "零粉丝无法计算百分比，先以获得首批10位真实关注为冷启动目标；后续完整周按实际周初粉丝计算5%–10%。" if baseline == 0 else None,
-                        "weekly_results": weekly_results(db, entry["platform"], baseline_entry),
-                        "cumulative_growth_percent": round((current / baseline - 1) * 100, 2) if baseline and current is not None else None,
-                        "state": "waiting_baseline" if baseline is None else "in_progress"})
-    return {"start_at": plan.started_at.replace(tzinfo=timezone.utc).isoformat(),
-            "end_at": (plan.started_at + timedelta(weeks=4)).replace(tzinfo=timezone.utc).isoformat(),
-            "objective": "四个平台每周净增粉丝5%–10%，连续4周；作为经营目标追踪，不保证结果",
-            "formula": "周净增粉丝率 =（周末粉丝 − 周初粉丝）÷ 周初粉丝；缺少完整周数据时不判定达标",
+        if entry["platform"] not in ANALYTICS_PLATFORMS:
+            continue
+        target = rolling_growth(db, entry["platform"], now)
+        target.update(status=entry.get("status"), next_check_at=entry.get("next_check_at"),
+                      original_baseline=plan.baselines.get(entry["platform"], {}))
+        targets.append(target)
+    start = now.astimezone(ZoneInfo("Asia/Shanghai"))
+    start = (start - timedelta(days=start.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    origin = plan.started_at.replace(tzinfo=timezone.utc).astimezone(start.tzinfo).date()
+    first_monday = origin - timedelta(days=origin.weekday())
+    current_focus = WEEKS[((start.date() - first_monday).days // 7) % len(WEEKS)]
+    return {"start_at": start.isoformat(), "end_at": (start + timedelta(weeks=1)).isoformat(),
+            "current_focus": current_focus,
+            "objective": "抖音、快手每周增长 5%，冲刺 10%",
+            "formula": "按北京时间每周一更新，目标人数向上取整。每 3 天核对一次数据。",
             "policy": plan.policy, "targets": targets, "weeks": WEEKS, "rhythm": RHYTHM,
             "scorecards": scorecards(db, analytics), "work_orders": work_orders(db),
             'accountability': accountability(db),
-            "measurement_note": "周末使用截止时点前45分钟内的粉丝快照，保留起止采集时间；缺一端不判达标。晚接入平台从首次真实基线起计算四周。目标表是预测路径，每周考核按实际周初粉丝计算。",
+            "measurement_note": "周初取周一零点前 3 天内最近一次记录，缺失时采用本周首次实测。变化按标注的两次核对计算，只有一个记录时不计算增长率。平台近 7 天净增另列。",
             "score_note": "评分满分100。只列已核验分项，缺少数据的分项保留待评，不补0、不据此生成虚假总分；模型评分与平台实测分开。"}

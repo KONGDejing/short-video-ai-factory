@@ -36,7 +36,8 @@ def test_persisted_defaults_plan_seven_originals(db):
     assert config.publish_jitter_seconds == 900
     assert config.platforms == ["douyin", "xiaohongshu", "kuaishou"]
     assert len(config.publish_times) * len(config.platforms) == 12
-    assert {owner:AGENT_MAP[owner]['daily_quota'] for owner in DAILY_EDITOR_QUOTAS} == {'producer':3,'producer2':2,'producer3':2}
+    assert editor_quotas(7) == DAILY_EDITOR_QUOTAS == {'producer': 3, 'producer2': 2, 'producer3': 2}
+    assert all(AGENT_MAP[owner]['daily_quota'] is None for owner in DAILY_EDITOR_QUOTAS)
 
 
 @pytest.mark.parametrize("target", range(1, 8))

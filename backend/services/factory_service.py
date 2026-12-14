@@ -1504,7 +1504,7 @@ def _package(run_id, item_id):
     from services.factory_platform_style import platform_style
     from services.factory_cover import COVER_DESIGN_VERSION, FRAME_TITLE_VERSION, frame_title_layout
     from services.factory_cover_art import approved_editorial_cover
-    from services.factory_branding import branding_for
+    from services.factory_branding import delivery_branding
     from services.factory_handoff import HANDOFF_VERSION, build_handoff, handoff_files
     with SessionLocal() as db:
         item, run = db.get(FactoryItem, item_id), db.get(FactoryRun, run_id)
@@ -1550,8 +1550,10 @@ def _package(run_id, item_id):
             quality = p.get('delivery_quality') or {}
             stored_design = p.get('cover_design') or {}
             design = stored_design.get('opening_design', stored_design)
-            brand = branding_for(p['platform'])
+            brand = delivery_branding(p['platform'], shared=shared)
             return (design.get('version') == COVER_DESIGN_VERSION
+                    and (not shared or not (brand or quality.get('branding_signature'))
+                         or quality.get('attribution_platform') == 'shared')
                     and (p['platform'] != 'douyin' or
                          (quality.get('opening_title') or {}).get('passed') is True)
                     and quality.get('caption_safe_area_version', 0) == caption_safe_version
@@ -1653,9 +1655,9 @@ def _package(run_id, item_id):
         style = platform_style(platform, shared=shared)
         frame_title = style.get("opening_mode") == "first_frame_title"
         design_suffix = f"design{COVER_DESIGN_VERSION}" + (f"-firstframe{FRAME_TITLE_VERSION}" if frame_title else "")
-        brand = branding_for(platform)
+        brand = delivery_branding(platform, shared=shared)
         if shared:
-            design_suffix += '-shared-douyin'
+            design_suffix += '-shared-credit-v1'
         if platform == 'douyin':
             design_suffix += '-editorial2' + ('-owner' + brand['signature'][:10] if brand else '')
         if caption_safe_version:

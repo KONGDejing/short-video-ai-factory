@@ -134,3 +134,13 @@ def test_combined_caption_matches_unique_receipt_without_partial_title_guess(db)
     assert db.query(FactoryWorkMetricsSnapshot).one().data['works'][0]['views'] == 30
     # Data from the logged-in official dashboard does not depend on unrelated OAuth config.
     assert next(p for p in work_overview(db)['platforms'] if p['platform'] == 'kuaishou')['status'] in {'connected', 'stale'}
+
+
+def test_review_reports_a_safe_failure_reason_without_revisiting(db, monkeypatch):
+    capture = Mock(side_effect=TimeoutError('private page detail'))
+    monkeypatch.setattr(analytics, 'capture', capture)
+    analytics.collect_due(db, NOW)
+    analytics.collect_due(db, NOW + timedelta(hours=71))
+    assert capture.call_count == 2
+    for row in analytics.overview(db)['platforms']:
+        assert '连接超时' in row['message'] and 'private' not in row['message']

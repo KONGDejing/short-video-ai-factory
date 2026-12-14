@@ -120,3 +120,24 @@ def test_whole_video_has_owner_and_readable_topic_without_changing_voice(verifie
         y = 440 if paper_style else 175
         assert abs(before[y:y+25, 15:160] - after[y:y+25, 15:160]).mean() > 1
         assert abs(before[220:400] - after[220:400]).mean() < 5
+
+
+def test_one_shared_video_has_neutral_credit_and_keeps_owner_proof(verified_brand, tmp_path):
+    shared = branding.delivery_branding('douyin', shared=True)
+    assert shared == branding.delivery_branding('kuaishou', shared=True)
+    assert branding.delivery_branding('douyin') == verified_brand
+    path = tmp_path / 'credit.ass'
+    quality = branding.write_branding_subtitle(shared, 10, path)
+    text = path.read_text()
+    assert 'AI 科技宣传员' in text and '抖音' not in text
+    assert verified_brand['display_name'] not in text and verified_brand['handle'] not in text
+    video = tmp_path / 'video.mp4'
+    video.write_bytes(b'shared master')
+    quality['delivery_sha256'] = branding.file_sha256(video)
+    package = {'video_path': str(video), 'delivery_quality': quality}
+    branding.require_owner_attribution(package)
+    branding.require_compatible_credit('kuaishou', package)
+    for value in ('douyin', None):
+        quality['attribution_platform'] = value
+        with pytest.raises(ValueError, match='专属署名'):
+            branding.require_compatible_credit('kuaishou', package)

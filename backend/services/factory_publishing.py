@@ -10,7 +10,7 @@ from services.factory_resources import ensure_memory_available
 from services.factory_distribution import guard_publication, RESERVATION_KEY
 from services.factory_release_plan import AI_DISCLOSURE
 from services.factory_platform_policy import require_automation
-from services.factory_branding import require_owner_attribution
+from services.factory_branding import require_compatible_credit, require_owner_attribution
 from services.factory_delivery_video import require_douyin_title
 from services.factory_footage_history import require_fresh_publication
 from services.factory_originality import require_independent_news_edit
@@ -257,6 +257,7 @@ def _begin_publication(db, item_id, action, platform):
         step = "上传" if action == "prepare" else "发布"
         raise ValueError(f"{platform_name}{step}页面尚未完成真实联调，未创建操作任务")
     ensure_memory_available()
+    require_compatible_credit(platform, variant)
     if platform == 'douyin':
         if not variant.get('video_path'):
             raise ValueError('抖音必须使用平台最终成片')
@@ -296,8 +297,9 @@ def _begin_publication(db, item_id, action, platform):
             payload['cover_path'] = variant.get('cover_path') or item.media['cover_path']
         from services.factory_publication_location import resolve_publication_location
         payload['publication_location'] = resolve_publication_location(item, run)
-        if platform == 'douyin':
+        if platform in ('douyin', 'kuaishou'):
             payload['allow_download'] = False
+        if platform == 'douyin':
             payload['owner_attribution'] = (variant.get('delivery_quality') or {}).get('branding_signature')
             cited = set((item.content or {}).get('source_ids') or (item.brief or {}).get('source_ids') or [])
             topic = (item.brief or {}).get('douyin_hot_topic') or {}

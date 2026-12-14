@@ -260,3 +260,35 @@ def test_unassigned_editor_becomes_director_incident_and_is_not_counted_as_video
     manager.sync_work_orders(db,state,{'platforms':[]},now)
     assert incident.status=='completed' and '成片仍须单独验收' in incident.evidence['resolution']
     assert state['summary']['completed']==0
+
+
+def test_growth_renews_each_shanghai_monday_without_rewriting_history(db):
+    # Monday local midnight occurs on Sunday UTC.
+    monday = datetime(2026, 12, 13, 16)
+    snapshot(db, "kuaishou", 142, monday - timedelta(days=4))
+    plan = manager.initialize(db)
+    snapshot(db, "kuaishou", 157, monday + timedelta(hours=15))
+    snapshot(db, "douyin", 167, monday + timedelta(hours=15))
+    snapshot(db, "kuaishou", 169, monday + timedelta(days=3, hours=15))
+    snapshot(db, "kuaishou", 175, monday + timedelta(days=6))
+    now = (monday + timedelta(days=4)).replace(tzinfo=timezone.utc)
+    current = manager.rolling_growth(db, "kuaishou", now)
+    assert current["start"] == "2026-12-14" and current["end"] == "2026-12-20"
+    assert (current["baseline"], current["minimum"], current["stretch"]) == (157, 165, 173)
+    assert current["current"] == 169 and current["remaining"] == 0 and current["change"] == 12
+    assert current["growth_percent"] == 7.64
+    other = manager.rolling_growth(db, "douyin", now)
+    assert (other["minimum"], other["stretch"], other["growth_percent"]) == (176, 184, None)
+    next_week = manager.rolling_growth(db, "kuaishou", now + timedelta(days=3))
+    assert next_week["baseline"] == 175 and next_week["change"] == 0
+    assert next_week["history"][-1]["baseline"] == 157
+    assert plan.baselines["kuaishou"]["followers"] == 142
+
+
+def test_growth_never_invents_missing_week_or_zero_percentage(db):
+    now = datetime(2026, 12, 14, 9, tzinfo=timezone.utc)
+    snapshot(db, "douyin", 60, now.replace(tzinfo=None) - timedelta(days=8))
+    assert manager.rolling_growth(db, "douyin", now)["minimum"] is None
+    snapshot(db, "douyin", 0, now.replace(tzinfo=None))
+    growth = manager.rolling_growth(db, "douyin", now)
+    assert growth["current"] == 0 and growth["growth_percent"] is None

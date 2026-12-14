@@ -168,11 +168,16 @@ test('Kuaishou transport failure is visible in the release channel', () => {
 test('technology editors share daily production without a paper-only schedule', () => {
   const settings = { daily_target: 7, publish_enabled: true, visual_style: 'tech_montage' }
   const html = render(SettingsPanel, { settings, onSave() {}, onClose() {} })
-  assert.match(html, /小影每天3条，小影2和小影3各2条/)
+  assert.match(html, /三位剪辑师按本次指定数量做科技传播/)
+  assert.doesNotMatch(html, /小影每天3条，小影2和小影3各2条/)
   assert.match(html, /真实动态画面/)
   assert.doesNotMatch(html, /每周2条研究突破解读|论文单独交付/)
   const plan = render(ManualDeliveryPlan, { settings, target: 7, releases: [] })
   assert.match(plan, /抖音4条 · 快手3条/)
   assert.match(plan, /三位剪辑师共同制作科技传播视频/)
   assert.doesNotMatch(plan, /每周论文|小红书1条/)
+  const fallback = render(ManualDeliveryPlan, { settings: { ...settings, owner_request_only: true,
+    daily_fallback_enabled: true, daily_fallback_time: '06:00' }, target: 1, releases: [] })
+  assert.match(fallback, /每日保底1条 · 同片双平台 · 含周末/)
+  assert.doesNotMatch(fallback, /抖音4条 · 快手3条/)
 })

@@ -3,9 +3,51 @@ const LABELS = { connected: '已取得官方数据', stale: '上次数据 · 待
 const WORK_STATUS = { ...LABELS, awaiting_authorization: '待接入授权凭证', waiting: '等待首次采集' }
 const EMPLOYEES = { director: '老周', researcher: '小探', researcher3: '小探3', writer: '小文', producer: '小影', producer2: '小影2', producer3: '小影3', reviewer: '小审', publisher: '小麦', analyst: '小数', engineer: '小修' }
 const TASK_STATUS = { pending: '待执行', in_progress: '执行中', completed: '已验收', blocked: '受阻 · 待处理', expired: '已过时效', missed: '未达成 · 待跟进', waiting_input: '等待外部输入', not_applicable: '暂无验收对象', authorized: '已授权', queued: '已排队', testing: '验证中', awaiting_clean_checkout: '等待工作区空闲', awaiting_deployment: '已推送 · 等待刷新服务' }
-const WEEK_STATUS = { not_due: '未到周末', missing_data: '缺少完整快照', met: '达到目标', above_stretch: '超过10%', below_target: '未达到5%' }
 const fmt = value => value == null ? '未接入' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 const time = value => value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '暂无记录'
+
+function WeeklyGoals({ plan }) {
+  if (!plan?.targets?.length) return null
+  const signed = n => n == null ? '暂无' : (n > 0 ? '+' : '') + fmt(n)
+  return <section className="mt-5 rounded-xl border border-sky-300/15 bg-[#0e1621] p-4">
+    <h4 className="text-sm font-semibold text-slate-200">小数 · 本周涨粉目标　{plan.targets[0].start} 至 {plan.targets[0].end}</h4>
+    <p className="mt-2 text-xs leading-6 text-slate-400">{plan.objective}。{plan.formula}</p>
+    <div className="mt-3 grid gap-3 md:grid-cols-2">{plan.targets.map(t => {
+      const ready = t.minimum != null && t.current != null
+      const fresh = t.status === 'connected'
+      const gap = !ready ? (t.baseline === 0 ? '等待首批粉丝' : '等待本周数据') : !fresh ? '数据待刷新'
+        : t.current >= t.stretch ? '达到冲刺目标' : t.remaining ? `距离 5% 还差 ${t.remaining} 粉` : `已达 5%，距冲刺还差 ${t.stretch - t.current} 粉`
+      return <article key={t.platform} className="rounded-lg bg-white/[0.035] p-4 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong className="text-sm text-white">{NAMES[t.platform]}</strong>
+          <span className={fresh && ready ? 'text-sky-200' : 'text-amber-300'}>{gap}</span>
+        </div>
+        <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-2xl font-semibold tabular-nums text-white">{t.current ?? '—'} 粉</span>
+          <span>起点 {t.baseline ?? '—'} 粉</span>
+          {t.growth_percent != null && <span className={t.change >= 0 ? 'text-emerald-300' : 'text-amber-200'}>{signed(t.change)} 粉（{signed(t.growth_percent)}%）</span>}
+        </div>
+        {ready && <><div className="mt-3 h-1.5 overflow-hidden rounded bg-white/10">
+          <div className="h-full bg-sky-400" style={{width: Math.min(100, Math.max(0, t.change * 100 / (t.stretch - t.baseline))) + '%'}} />
+        </div>
+        <div className="mt-2 flex justify-between"><span>5% 目标　{fmt(t.minimum)} 粉</span><span>10% 冲刺　{fmt(t.stretch)} 粉</span></div></>}
+        <p className="mt-3 leading-5">起点 {time(t.baseline_observed_at)} · 最近核对 {time(t.observed_at)}<br />下次计划 {time(t.next_check_at)}</p>
+      </article>
+    })}</div>
+    {plan.current_focus && <p className="mt-3 text-xs leading-6 text-slate-400">
+      <strong className="text-slate-200">本周重点　{plan.current_focus.focus}</strong>
+      <br />{plan.current_focus.actions.join('，')}。{plan.current_focus.decision}。
+    </p>}
+    <details className="mt-3 text-xs">
+      <summary className="cursor-pointer text-slate-300">近三周实测记录与计算口径</summary>
+      <p className="my-2 leading-6 text-slate-400">{plan.measurement_note}</p>
+      {plan.targets.map(t => <div key={t.platform} className="mt-3"><b>{NAMES[t.platform]}</b>
+        {t.history.map(w => <p key={w.start} className="mt-1 leading-6 text-slate-400">{w.start} 至 {w.end}　{w.growth_percent == null ? '缺少可比数据' :
+          `${time(w.baseline_observed_at)}　${w.baseline} 粉 → ${time(w.observed_at)}　${w.current} 粉（${signed(w.growth_percent)}%）`}</p>)}
+      </div>)}
+    </details>
+  </section>
+}
 
 function RepairEvidence({ task }) {
   if (task.kind !== 'code_repair') return null
@@ -27,6 +69,7 @@ export default function FactoryOperations({ analytics, operations, library }) {
     {analytics && <section className="rounded-2xl border border-sky-300/15 bg-[#0e1621] p-5">
       <h3 className="text-lg font-semibold text-slate-100">小数 · 抖音与快手运营看板</h3>
       <p className="mt-2 text-xs leading-6 text-slate-400">每3天打开官方后台核对一次，其他时间不采集。当前粉丝对应核对时点，近7日数据按平台统计周期；缺失数据不会填0。</p>
+      <WeeklyGoals plan={operations?.management} />
       <div className="mt-5 overflow-x-auto"><table className="w-full min-w-[680px] text-left text-xs"><thead><tr><th className="p-3 text-slate-500">指标</th>{analytics.platforms.map(p => <th key={p.platform} className="p-3 align-top font-normal"><p className="font-semibold text-slate-200">{NAMES[p.platform]}</p><p className={`mt-2 ${p.status === 'connected' ? 'text-emerald-300' : 'text-amber-300'}`}>{LABELS[p.status] || p.status}</p><p className="mt-2 text-slate-500">{p.period?.start ? `${p.period.start} — ${p.period.end}` : '统计周期未取得'}</p>{p.message && <p className="mt-2 max-w-xs text-amber-200">{p.message}</p>}</th>)}</tr></thead>
         <tbody>{fields.map(([key, label, unit]) => <tr key={key} className="border-t border-white/[0.05]"><th className="p-3 font-normal text-slate-400">{label}</th>{analytics.platforms.map(p => <td key={p.platform} className={`p-3 tabular-nums ${p.metrics?.[key] == null ? 'text-slate-600' : 'text-slate-100'}`}>{fmt(p.metrics?.[key])}{p.metrics?.[key] != null && unit}</td>)}</tr>)}
           <tr className="border-t border-white/[0.05]"><th className="p-3 font-normal text-slate-400">最近采集</th>{analytics.platforms.map(p => <td key={p.platform} className="p-3 text-slate-500">{time(p.collected_at)}{p.sources?.[0] && <a href={p.sources[0]} target="_blank" rel="noreferrer" className="mt-1 block text-sky-300">查看官方后台 ↗</a>}</td>)}</tr>
@@ -61,10 +104,6 @@ export default function FactoryOperations({ analytics, operations, library }) {
         {operations.management.accountability.records.map(record => <div key={record.key} className="mt-3 text-xs leading-6"><p className="text-slate-300">{time(record.recorded_at)} · {record.reason}</p></div>)}
       </div>}
       {operations.management && <div className="mt-5 rounded-xl border border-sky-300/15 p-4">
-        <h4 className="text-sm font-semibold text-slate-200">四周增长计划</h4><p className="mt-2 text-xs leading-6 text-slate-400">{operations.management.objective}<br />{operations.management.formula}</p>
-        <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[560px] text-left text-xs"><thead><tr className="text-slate-500"><th className="p-2">平台</th><th className="p-2">起始粉丝</th><th className="p-2">当前粉丝</th>{[1,2,3,4].map(w => <th key={w} className="p-2">第{w}周目标</th>)}</tr></thead><tbody>{operations.management.targets.map(t => <tr key={t.platform} className="border-t border-white/[0.05] text-slate-300"><td className="p-2">{NAMES[t.platform]}</td><td className="p-2">{fmt(t.baseline)}</td><td className="p-2">{fmt(t.current)}</td>{[0,1,2,3].map(i => <td key={i} className="p-2 tabular-nums">{t.checkpoints[i] ? (t.checkpoints[i].stretch_followers == null ? `至少${t.checkpoints[i].min_followers}` : `${t.checkpoints[i].min_followers}–${t.checkpoints[i].stretch_followers}`) : t.baseline === 0 ? (i === 0 ? '冷启动：首批10人' : '按实测周初+5%–10%') : '待基线'}</td>)}</tr>)}</tbody></table></div>
-        <div className="mt-4 grid gap-3 md:grid-cols-2">{operations.management.weeks.map(w => <div key={w.week} className="rounded-lg bg-white/[0.02] p-3"><p className="text-xs font-semibold text-sky-200">第{w.week}周 · {w.focus}</p>{w.actions.map(a => <p key={a} className="mt-2 text-xs leading-5 text-slate-400">{a}</p>)}<p className="mt-2 text-xs leading-5 text-slate-500">决策依据：{w.decision}</p></div>)}</div>
-        <details className="mt-4 text-xs"><summary className="cursor-pointer text-slate-300">每周实际增长核验</summary><p className="mt-2 leading-6 text-slate-500">{operations.management.measurement_note}</p>{operations.management.targets.map(t => <div key={t.platform} className="mt-3"><p className="text-slate-300">{NAMES[t.platform]} · 基线采集 {time(t.baseline_observed_at)}</p>{t.bootstrap_note && <p className="mt-2 leading-5 text-amber-200">{t.bootstrap_note}</p>}{t.weekly_results?.map(w => <p key={w.week} className="mt-2 leading-5 text-slate-400">第{w.week}周 · 截止 {time(w.due_at)} · {WEEK_STATUS[w.status]}{w.growth_percent != null ? ` · 净增${w.net_followers}人 / ${w.growth_percent}%` : ''}</p>)}</div>)}</details>
         <details className="mt-4 text-xs"><summary className="cursor-pointer text-slate-300">每日巡检与执行节奏</summary>{operations.management.rhythm.map(r => <p key={r.time} className="mt-2 leading-6 text-slate-400">{r.time} · {r.owner}：{r.task}</p>)}</details>
         {operations.actual_delivery && <div className="mt-4 rounded-lg bg-sky-300/5 p-3 text-xs leading-6 text-slate-300"><p>今日实际验收 {operations.actual_delivery.reviewed_works} 条作品，其中用户指定 {operations.actual_delivery.owner_requested_works} 条</p><p>官方提交回执：{Object.entries(operations.actual_delivery.receipt_counts || {}).map(([platform, count]) => `${NAMES[platform] || platform} ${count} 次`).join('、') || '暂无'}</p><p className="text-slate-500">同一成片跨平台只算一条作品；指定作品单列，不虚报常规配额已完成</p></div>}
         <details className="mt-4 text-xs" open><summary className="cursor-pointer text-slate-300">昨日、今日任务与修复进度</summary><div className="mt-3 grid gap-3 md:grid-cols-2">{operations.management.work_orders?.map(t => <div key={t.key} className="rounded-lg bg-white/[0.02] p-3"><p className="text-slate-200">{EMPLOYEES[t.owner]} · {t.title}</p><p className={`mt-2 ${t.overdue || t.status === 'blocked' ? 'text-amber-300' : 'text-emerald-300'}`}>{TASK_STATUS[t.status] || t.status}{t.overdue ? ' · 已逾期' : ''} · 截止 {time(t.due_at)}</p><p className="mt-2 leading-5 text-slate-400">验收：{t.acceptance}</p><p className="mt-2 leading-5 text-slate-500">{t.evidence?.resolution || t.evidence?.blocker || `已完成 ${t.evidence?.done ?? 0} / ${t.evidence?.required ?? 0}`}</p>{t.evidence?.supplementary && <p className="mt-2 leading-5 text-slate-400">{t.evidence.supplementary}</p>}{t.evidence?.next_action && <p className="mt-2 leading-5 text-sky-200">下一步：{t.evidence.next_action}</p>}{t.evidence?.manager && <p className="mt-2 text-slate-500">跟进：{EMPLOYEES[t.evidence.manager] || t.evidence.manager}{t.evidence.next_review_at && ` · 下次复核 ${time(t.evidence.next_review_at)}`}</p>}<RepairEvidence task={t} /></div>)}</div></details>

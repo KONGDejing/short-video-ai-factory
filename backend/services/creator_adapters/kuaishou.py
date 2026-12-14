@@ -496,6 +496,64 @@ class Adapter(SubmissionWatch, BaseAdapter):
         elif evidence.get('status') != 'unsupported' or self._location_control_visible():
             raise ValueError('快手地点控件在准备后发生变化，未点击提交')
 
+    def _download_control(self):
+        # Avoid matching sibling switches such as 同框 and 同城. The Ant checkbox
+        # input can itself be transparent, so click only its visible label.
+        label = self.page.get_by_text("允许下载此作品", exact=True)
+        if label.count() != 1 or not label.is_visible():
+            raise ValueError("快手无法唯一定位允许下载此作品，未提交")
+        box = label.locator(
+            'xpath=ancestor-or-self::*[.//input[@type="checkbox"] or '
+            'descendant-or-self::*[@role="switch" or @role="checkbox"]][1]'
+        )
+        if box.count() != 1 or box.inner_text(timeout=1500).strip() != "允许下载此作品":
+            raise ValueError("快手下载权限与其他选项无法区分，未提交")
+        native = box.locator('input[type=checkbox]')
+        if native.count() == 1 and not box.locator('[role=switch], [role=checkbox]:not(input)').count():
+            control = native
+        else:
+            control = box.locator('xpath=descendant-or-self::*[@role="switch" or @role="checkbox"]')
+            if native.count() or control.count() != 1 or not control.is_visible():
+                raise ValueError("快手下载开关无法唯一核验，未提交")
+        return label, control
+
+    @staticmethod
+    def _download_enabled(control):
+        state = control.evaluate("""el => {
+            if (el.tagName === 'INPUT') return el.indeterminate ? null : el.checked;
+            const v = el.getAttribute('aria-checked');
+            return v === 'true' ? true : v === 'false' ? false : null;
+        }""", timeout=2000)
+        if type(state) is not bool:
+            raise ValueError("快手下载权限状态不明确，未提交")
+        return state
+
+    def set_download_permission(self, payload):
+        self._verified_download = None
+        if payload.get('allow_download') is not False:
+            raise ValueError("快手必须禁止下载此作品，未提交")
+        label, control = self._download_control()
+        if self._download_enabled(control):
+            if not control.is_enabled():
+                raise ValueError("快手下载权限不可更改，未提交")
+            target = label if control.evaluate("el => el.tagName === 'INPUT'") else control
+            target.click(timeout=4000)
+            self.page.wait_for_timeout(350)
+        if self._download_enabled(self._download_control()[1]):
+            raise ValueError("快手允许下载此作品仍已开启，未提交")
+        self._verified_download = {'allow_download': False, 'item_id': payload['item_id'],
+                                   'verification_method': 'official_editor_download_unchecked'}
+        return dict(self._verified_download)
+
+    def require_download_permission(self, prepared):
+        evidence = getattr(self, '_verified_download', None)
+        if (prepared.get('allow_download') is not False or not evidence
+                or evidence.get('allow_download') is not False
+                or evidence.get('item_id') != prepared.get('item_id')):
+            raise ValueError("快手尚未核验本作品下载权限，未提交")
+        if self._download_enabled(self._download_control()[1]):
+            raise ValueError("快手下载权限发生变化，未提交")
+
     def prepare(self, payload):
         from services.factory_publication_location import requested_location
         if requested_location(payload)['mode'] != 'none':
@@ -524,10 +582,12 @@ class Adapter(SubmissionWatch, BaseAdapter):
         self.page.locator(".ant-select-item-option").filter(has_text="内容为AI生成").click()
         cover = self.set_cover(payload)
         location = self.set_publication_location(payload)
+        download = self.set_download_permission(payload)
         self.publication_control(payload, payload)
         return {"status": "prepared", "uploaded": True, "upload_evidence": receipt, "ai_disclosure": "内容为AI生成",
+                "download_permission_evidence": download,
                 "location_evidence": location, "cover_evidence": cover,
-                "message": "视频、文案、封面及AI声明已准备，等待定时提交"}
+                "message": "视频、文案、封面及AI声明已准备，已核验禁止下载，等待定时提交"}
 
     def publication_control(self, payload, prepared):
         if (not getattr(self, "_upload_receipt", None)
@@ -545,6 +605,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
             raise ValueError("未核验到AI内容声明，尚未提交")
         if self.visible([self.page.get_by_text("重新上传", exact=True)]) is None:
             raise ValueError("当前发布表单已没有已上传的视频，未点击提交")
+        self.require_download_permission(prepared)
         control = self.page.get_by_text("发布", exact=True)
         # Check actionability without clicking, before the connector creates a
         # submission-attempt ledger entry. An overlay is a safe preparation error.

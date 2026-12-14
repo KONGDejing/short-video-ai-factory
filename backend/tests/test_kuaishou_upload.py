@@ -80,6 +80,7 @@ def test_prepare_observes_upload_before_selecting_file_and_waits_before_editing(
     client._upload_receipt, client._verified_upload_item = {"success": True}, "old-item"
     client._dismiss_editor_tour = Mock()
     client.publication_control = Mock()
+    client.set_download_permission = Mock(return_value={'allow_download': False})
     events, listeners = [], []
     client.page.on.side_effect = lambda event, listener: listeners.append(listener)
 
@@ -108,6 +109,8 @@ def test_prepare_observes_upload_before_selecting_file_and_waits_before_editing(
             assert result["status"] == "prepared" and result["upload_evidence"]["duration_ms"] == 157000
             assert client._verified_upload_item == PAYLOAD["item_id"]
             assert events == ["file_selected", "upload_finished", "caption_filled"]
+            client.set_download_permission.assert_called_once_with(payload)
+            assert result["download_permission_evidence"]["allow_download"] is False
             client.publication_control.assert_called_once_with(payload, payload)
         else:
             with pytest.raises(ValueError, match="错误码 8" if outcome == "rejected" else "未点击发布"):
@@ -125,7 +128,9 @@ def test_verified_upload_still_requires_matching_official_form_and_disclosure():
     client.visible = Mock(return_value=Mock())
     client.page.locator.return_value.inner_text.return_value = PAYLOAD["title"]
     client.set_publication_location(PAYLOAD)
+    client.require_download_permission = Mock()
     assert client.publication_control(PAYLOAD, PAYLOAD) is client.page.get_by_text.return_value
+    client.require_download_permission.assert_called_once_with(PAYLOAD)
     client.page.get_by_text.return_value.click.assert_called_once_with(trial=True, timeout=5000)
     client.page.get_by_text.return_value.click.side_effect = TimeoutError('cover backdrop intercepts clicks')
     with pytest.raises(TimeoutError):
@@ -137,3 +142,43 @@ def test_verified_upload_still_requires_matching_official_form_and_disclosure():
     client.page.url = "https://cp.kuaishou.com.invalid/article/publish/video"
     with pytest.raises(ValueError, match="官方发布表单"):
         client.publication_control(PAYLOAD, PAYLOAD)
+
+
+def test_download_is_locked_off_and_rechecked_in_same_editor():
+    from playwright.sync_api import sync_playwright
+    from services import creator_connector
+
+    with patch.object(creator_connector, '_media', return_value='fixture.mp4'):
+        payload = creator_connector._payload('kuaishou', 'prepare', {**PAYLOAD, 'allow_download': True})
+    assert payload['allow_download'] is False
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True, args=['--no-sandbox'])
+        page = browser.new_page()
+        client = object.__new__(Adapter)
+        client.page = page
+        html = """<div><label><input id="other" type="checkbox" checked>允许同框</label>
+          <label><span><input id="save" type="checkbox" checked></span><span>允许下载此作品</span></label>
+          </div>"""
+        page.set_content(html)
+        assert client.set_download_permission(payload)['allow_download'] is False
+        assert not page.locator('#save').is_checked() and page.locator('#other').is_checked()
+        client.set_download_permission(payload)
+        client.require_download_permission(payload)
+        with pytest.raises(ValueError, match='尚未核验'):
+            client.require_download_permission({**payload, 'item_id': 'stale'})
+        page.locator('#save').check()
+        with pytest.raises(ValueError, match='发生变化'):
+            client.require_download_permission(payload)
+        for dom in ('<p>允许同框</p>', html + html,
+                    '<div><span>允许下载此作品</span><label>其他选项<input type=checkbox></label></div>',
+                    '<div><span>允许下载此作品</span><button role=switch></button></div>'):
+            page.set_content(dom)
+            with pytest.raises(ValueError, match='未提交'):
+                client.set_download_permission(payload)
+            assert client._verified_download is None
+        page.set_content('<div>允许下载此作品<button role=switch aria-checked="false"></button></div>')
+        client.set_download_permission(payload)
+        client.require_download_permission(payload)
+        with pytest.raises(ValueError, match="必须禁止下载"):
+            client.set_download_permission({**payload, 'allow_download': True})
+        browser.close()
