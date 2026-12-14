@@ -141,7 +141,10 @@ async def upload_voice_sample(file: UploadFile = File(...), name: str = Form("")
 
     sample_id = str(uuid.uuid4())
     raw_filename = f"voice_{sample_id}_raw{ext}"
-    raw_filepath = settings.USER_DIR / raw_filename
+    # Keep the unprocessed upload private so later cleanup can be compared and undone.
+    raw_dir = Path(__file__).resolve().parents[2] / ".runtime" / "voice-originals"
+    raw_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    raw_filepath = raw_dir / raw_filename
     filepath = settings.USER_DIR / f"voice_{sample_id}.wav"
 
     content = await file.read()
@@ -149,10 +152,7 @@ async def upload_voice_sample(file: UploadFile = File(...), name: str = Form("")
         f.write(content)
 
     error = normalize_reference_audio(str(raw_filepath), str(filepath))
-    try:
-        os.remove(raw_filepath)
-    except OSError:
-        pass
+    raw_filepath.chmod(0o600)
     if error:
         raise HTTPException(status_code=400, detail=f"声音样本处理失败: {error}")
 
@@ -160,6 +160,8 @@ async def upload_voice_sample(file: UploadFile = File(...), name: str = Form("")
     sample = {
         "id": sample_id,
         "name": label,
+        "original_path": str(raw_filepath),
+        "normalization": "preserve_timbre_v2",
         "path": str(filepath),
         "url": _storage_url(str(filepath)),
     }
@@ -211,6 +213,11 @@ def delete_voice_sample(sample_id: str, db: Session = Depends(get_db)):
     filepath = target.get("path", "")
     if filepath and os.path.exists(filepath):
         os.remove(filepath)
+
+    original = Path(target.get("original_path") or "")
+    private_root = Path(__file__).resolve().parents[2] / ".runtime" / "voice-originals"
+    if original.is_file() and original.resolve().parent == private_root.resolve() and not original.is_symlink():
+        original.unlink()
 
     samples = [s for s in samples if s.get("id") != sample_id]
     profile.voice_clone_samples = samples

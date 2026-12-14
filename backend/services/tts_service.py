@@ -23,13 +23,13 @@ def _edge_tts_text(text: str) -> str:
 
 
 def normalize_reference_audio(input_path: str, output_path: str) -> str | None:
-    """Convert uploaded voice samples to mono 24k wav with light denoise and loudness normalization."""
+    """Convert to mono 24 kHz without baking in blind denoising artifacts."""
     try:
         cmd = [
             "ffmpeg", "-y",
             "-i", input_path,
             "-vn",
-            "-af", "highpass=f=80,lowpass=f=7600,afftdn=nf=-25,loudnorm=I=-18:TP=-2:LRA=11",
+            "-af", "highpass=f=60,alimiter=limit=0.95:level=false",
             "-ac", "1",
             "-ar", "24000",
             "-sample_fmt", "s16",
