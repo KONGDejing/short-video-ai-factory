@@ -43,7 +43,8 @@ def test_import_uses_real_schema_defaults_and_standby(tmp_path):
     # Start with a factory config produced by the ORM, as in an actual export.
     from sqlalchemy.orm import Session
     with Session(engine) as session:
-        session.add(FactoryConfig(id=1, schedule_enabled=True, publish_enabled=True))
+        session.add(FactoryConfig(id=1, schedule_enabled=True, publish_enabled=True,
+                                  daily_fallback_enabled=True))
         session.commit()
     rows = backup.settings_rows(path)
     rows.update(bloggers=[{'id': 'blogger', 'name': '对标账号', 'platform': 'douyin'}],
@@ -51,7 +52,7 @@ def test_import_uses_real_schema_defaults_and_standby(tmp_path):
         factory_growth_plans=[{'id': 1, 'policy': '{}'}], user_profile=[{'id': 'user', 'voice_clone_enabled': 'true'}])
     with sqlite3.connect(path) as db:
         backup.apply_settings(db, rows)
-        assert db.execute('SELECT schedule_enabled,publish_enabled FROM factory_config').fetchone() == (0, 0)
+        assert db.execute('SELECT schedule_enabled,publish_enabled,daily_fallback_enabled FROM factory_config').fetchone() == (0, 0, 0)
         assert db.execute('SELECT enabled,status FROM blogger_watches').fetchone() == (0, 'waiting')
         assert db.execute('SELECT voice_clone_enabled FROM user_profile').fetchone() == ('false',)
         db.execute("INSERT INTO factory_runs(id,active_slot,status,stage,target_count,completed_count,cancel_requested,settings_snapshot,sources,plan,report,llm_calls,input_tokens,output_tokens,created_at,heartbeat_at,trigger) VALUES('r',NULL,'completed','done',1,1,0,'{}','[]','{}','{}',0,0,0,'2026-01-01','2026-01-01','manual')")

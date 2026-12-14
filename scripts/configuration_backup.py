@@ -83,6 +83,8 @@ def apply_settings(db, rows):
             row = {k: v for k, v in saved.items() if k in columns}
             if table == 'factory_config':
                 row.update(schedule_enabled=0, publish_enabled=0, production_on_release_clock=0)
+                if 'daily_fallback_enabled' in columns:
+                    row['daily_fallback_enabled'] = 0
             elif table == 'blogger_watches':
                 row['enabled'] = 0
                 row.update(status='waiting', summary='{}')

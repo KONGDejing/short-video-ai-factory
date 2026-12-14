@@ -122,7 +122,8 @@ def export(destination, *, include_codex_auth=False, resume=False):
         if source.is_file():
             target = stage / rel; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(source, target)
     print('复制代码、前端成品、模型和业务素材……', flush=True)
-    for rel in ['frontend/dist', 'backend/storage', 'backend/engines/CosyVoice', '.runtime/voice-reference']:
+    for rel in ['frontend/dist', 'backend/storage', 'backend/engines/CosyVoice',
+                '.runtime/voice-reference', '.runtime/voice-originals']:
         copy_tree(ROOT / rel, stage / rel)
     # Preserve this day's in-progress custom edits; historical test dumps are not runtime dependencies.
     today_prefix = datetime.now().strftime('%b%d').lower()
