@@ -1051,7 +1051,7 @@ def _write_and_review(run_id, item_id):
             "review_feedback": feedback, "strategy": STRATEGY, "editor_profile": editor_profile(owner), "recent_follow_prompts": recent_prompts,
             "target_duration_seconds": target_duration,
             "script_characters_range": [minimum, maximum],
-            "length_instruction": "script必须是完整字符串，每个汉字、标点、英文字母均算一个字符；写足背景、具体例子、原理和局限，不能只给提纲。",
+            "length_instruction": "script必须是完整字符串，每个汉字、标点、英文字母均算一个字符。按strategy.story_voice写成能直接讲给朋友听的口播，结合具体场景交代必要的背景和局限。",
             "suggested_script_characters": calibrated_characters or (round(target_duration * 4.5) if target_duration else 220)},
             max_tokens=4200 if target_duration else 2400, work_kind="rework" if prior else "initial")
         try:
@@ -1099,6 +1099,7 @@ def _write_and_review(run_id, item_id):
         emit(run_id, "writer", "writing", f"脚本已提交：{content['title']}", "completed")
         emit(run_id, "reviewer", "reviewing", f"独立核对文案事实与出处：{content['title']}")
         review = call_agent(run_id, "reviewer", {"task_mode": "script_review", "script": content, "sources": sources,
+            "story_voice": STRATEGY["story_voice"],
             "review_scope": review_scope}, work_kind="rework" if prior else "initial")
         score = review.get("score", 0)
         approved = review.get("approved") is True and type(score) in (int, float) and score >= 80
@@ -1251,6 +1252,7 @@ def _plan_edit(run_id, content, assets, visual_style, owner="producer", timing=N
         check_cancel(run_id)
         exact_plan = None
         arrangement = call_agent(run_id, owner, {"content": editor_content, "visual_style": visual_style,
+            "story_voice": STRATEGY["story_voice"],
             "available_assets": available, "editorial_feedback": feedback,
             **({"actual_speech_duration": timing['duration'], "actual_subtitle_cues": timing['cues'],
                 "timing_instruction": (
@@ -1291,6 +1293,7 @@ def _plan_edit(run_id, content, assets, visual_style, owner="producer", timing=N
                             for highlight in scene["paper_highlights"]:
                                 highlight_rectangles(asset, highlight["text"], scene.get("paper_focus", [0, 0, 1, 1]))
                 review = call_agent(run_id, "reviewer", {"task_mode": "edit_review",
+                    "story_voice": STRATEGY["story_voice"],
                     "script": editor_content, "arrangement": arrangement, "available_assets": available,
                     "review_scope": "仅核对已提供素材描述与口播，未直接观看视频，不得声称成片视觉已验收"},
                     work_kind="rework" if feedback or prior_edit else "initial")

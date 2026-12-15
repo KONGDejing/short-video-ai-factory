@@ -57,6 +57,8 @@ def test_rejected_picture_alignment_is_returned_to_producer_before_rendering(mon
     result = factory_service._plan_edit("run", {"script": SCRIPT}, ASSETS, "tech_montage")
     assert result["editorial_review"]["scope"] == "source_description_alignment"
     assert [call.args[1] for call in calls.call_args_list] == ["producer", "reviewer", "producer", "reviewer"]
+    assert all(call.args[2]["story_voice"] == factory_service.STRATEGY["story_voice"]
+               for call in calls.call_args_list)
     assert calls.call_args_list[2].args[2]["editorial_feedback"]["approved"] is False
 
 
@@ -70,6 +72,7 @@ def test_each_new_editor_executes_its_own_model_step(monkeypatch, owner):
     monkeypatch.setattr(factory_service, "call_agent", calls)
     factory_service._plan_edit("run", {"script": "测试"}, [], "cards", owner=owner)
     assert calls.call_args.args[1] == owner
+    assert calls.call_args.args[2]["story_voice"] == factory_service.STRATEGY["story_voice"]
 
 
 def test_persistent_edit_rejection_stops_after_bounded_revision(monkeypatch):
