@@ -990,6 +990,7 @@ def _brief_for_script(brief):
 
 
 def _topic_handoff(run_id, item_id, owner, brief, sources):
+    import tempfile
     from services.factory_story_research import (
         archive_candidates, background_sources, validate_research, video_clips,
     )
@@ -1013,19 +1014,27 @@ def _topic_handoff(run_id, item_id, owner, brief, sources):
     task = {"task_mode": "topic_research", "brief": brief, "primary_ids": brief["source_ids"],
             "sources": [{k: s[k] for k in ("id", "title", "url", "text", "kind", "published_at", "background_only")
                          if k in s} for s in documents],
-            "video_clips": [{k: v for k, v in clip.items() if k != "sha256"} for clip in clips],
             "search": stats}
-    for attempt in range(2):
-        check()
-        result = call_agent(run_id, researcher, task, max_tokens=3200, work_kind="rework" if attempt else "initial")
-        try:
-            packet = validate_research(result, documents, brief["source_ids"], clips)
-            break
-        except ValueError as exc:
-            emit(run_id, researcher, "research_revision", str(exc), "rejected", {"item_id": item_id})
-            if attempt:
-                raise
-            task = {**task, "format_feedback": str(exc)}
+    with tempfile.TemporaryDirectory(prefix="story-frames-") as folder:
+        images = []
+        if clips and settings.FACTORY_MODEL_PROVIDER == "codex":
+            from services.factory_shot_samples import sample_shots
+            images = sample_shots(FACTORY_DIR / run_id / "source-intake", clips, Path(folder), check)
+        stats["sampled_clips"] = sum(bool(c.get("sample_times")) for c in clips)
+        task["video_clips"] = [{k: v for k, v in clip.items() if k != "sha256"} for clip in clips]
+        for attempt in range(2):
+            check()
+            result = call_agent(run_id, researcher, task, max_tokens=3200,
+                                work_kind="rework" if attempt else "initial",
+                                **({"image_paths": images} if images else {}))
+            try:
+                packet = validate_research(result, documents, brief["source_ids"], clips)
+                break
+            except ValueError as exc:
+                emit(run_id, researcher, "research_revision", str(exc), "rejected", {"item_id": item_id})
+                if attempt:
+                    raise
+                task = {**task, "format_feedback": str(exc)}
     cited = {f["source_id"] for f in packet["facts"]}
     packet["search"] = {**stats, "preflight_clips": len(clips)}
     brief = {**brief, "research_packet": packet, "researcher_id": researcher,

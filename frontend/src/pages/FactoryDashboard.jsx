@@ -186,11 +186,15 @@ export function ResearchNotes({ item }) {
               {uses.filter(row => row.fact_index === index).map((row, i) => <p key={i} className="text-sky-200">口播 · {row.narration_exact}</p>)}
               {shots.filter(row => row.fact_index === index).map(({ clip, needed_picture }, i) => {
                 const cut = clip && cuts.find(c => c.shot_key === clip.shot_key && c.fact_index === index)
+                const clipSource = safeLink(clip?.source_url)
                 const label = cut ? '分镜 ' + (cut.scene_index + 1) : clip?.preview_only ? '仅供研究' : clip ? '预检镜头' : '画面待补'
                 return <p key={i} className={clip && !clip.preview_only ? 'text-slate-300' : 'text-amber-200'}>
                   {label} · {needed_picture}
+                  {clip?.observed_picture && <span className="block text-slate-200">抽帧 {clip.sample_time} 秒 · {clip.observed_picture}</span>}
                   {cut?.timeline_start != null && <span className="block text-emerald-200">成片 {cut.timeline_start.toFixed(1)}–{cut.timeline_end.toFixed(1)} 秒</span>}
-                  {clip && <span className="block text-slate-400">原片 {clip.start}–{clip.end} 秒 {clip.title}</span>}
+                  {clip && <span className="block text-slate-400">原片 {clip.start}–{clip.end} 秒 {clip.width && clip.height ? clip.width + '×' + clip.height + ' · ' : ''}
+                    {clipSource ? <a target="_blank" rel="noreferrer" href={clipSource} className="underline underline-offset-2 hover:text-sky-200">{clip.title || '查看画面出处'}</a> : clip.title}
+                  </span>}
                 </p>
               })}
             </li>

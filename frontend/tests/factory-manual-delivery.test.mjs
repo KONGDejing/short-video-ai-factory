@@ -30,10 +30,14 @@ test('research connects original sources with narration and planned cuts and doe
     facts: [{ role: 'history', when: '去年', claim: '旧纪录', url: 'javascript:alert(1)', evidence_quote: '原始记录' },
       { role: 'current', claim: '现场实拍', title: '发布页', url: 'https://www.nasa.gov/' }],
     visual_requests: [{ fact_index: 0, needed_picture: '原来的观测站' },
-      { fact_index: 1, needed_picture: '展开天线', clip: { start: 4, end: 9, shot_key: 'v2' } }],
+      { fact_index: 1, needed_picture: '展开天线', clip: { start: 4, end: 9, shot_key: 'v2',
+        width: 1920, height: 1080, sample_time: 5.3, observed_picture: '两片天线向外伸出',
+        title: '录像页', source_url: 'https://www.nasa.gov/media/' } }],
   }, evidence_use: [{ fact_index: 1, narration_exact: '天线伸开了' }],
   research_cuts: [{ fact_index: 1, shot_key: 'v2', scene_index: 2, timeline_start: 12, timeline_end: 14.2 }] } })
   assert.ok(html.includes('成片 12.0–14.2 秒'))
+  assert.ok(html.includes('抽帧 5.3 秒 · 两片天线向外伸出') && html.includes('1920×1080'))
+  assert.ok(html.includes('href="https://www.nasa.gov/media/"'))
   for (const phrase of ['小探3的选题资料', '小文采用 1 条', '前史 · 去年', '口播 · 天线伸开了', '画面待补', '分镜 3', '4–9 秒', '原始记录', 'https://www.nasa.gov/']) assert.ok(html.includes(phrase), phrase)
   assert.ok(!html.includes('javascript:'))
 })

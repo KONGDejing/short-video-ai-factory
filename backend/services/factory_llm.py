@@ -129,7 +129,8 @@ def compact_payload(payload):
     return visit(payload)
 
 
-def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=False, work_kind="unclassified"):
+def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=False, work_kind="unclassified",
+               image_paths=None):
     payload = compact_payload(payload)
     if not _format_retry:
         from services.reference_watch import reference_brief
@@ -162,6 +163,7 @@ def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=Fals
         try:
             response = request_model(
                 runtime,
+                **({"image_paths": image_paths} if image_paths else {}),
                 max_tokens=max_tokens,
                 temperature=0.25 if agent_id == "reviewer" else 0.55,
                 system=COMMON + f"\n你的名字是{AGENT_MAP[agent_id]['name']}，岗位是{AGENT_MAP[agent_id]['role']}。\n" + instruction,
@@ -219,5 +221,5 @@ def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=Fals
         if not _format_retry:
             return call_agent(run_id, agent_id, {**payload, "format_feedback":
                 "上次输出不是合法JSON。请重新执行同一岗位任务，严格返回完整JSON对象。字符串内部的双引号必须转义，或使用中文引号；不要输出Markdown代码围栏。不得改变事实、审核标准或编造通过结果。"},
-                max_tokens=max_tokens, _format_retry=True, work_kind=work_kind)
+                max_tokens=max_tokens, _format_retry=True, work_kind=work_kind, image_paths=image_paths)
         raise

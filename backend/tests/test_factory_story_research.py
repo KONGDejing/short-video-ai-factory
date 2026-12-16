@@ -12,7 +12,8 @@ NOW = "新设备能同时拍下天体的位置和周围的星光。"
 DETAIL = "现场录像中，观测队先打开圆顶，再转动镜头。"
 CURRENT = {"id": "new", "title": "天文台拍下星光", "url": "https://news.cctv.com/new",
            "text": NOW + DETAIL, "visual_assets": [{"id": "a", "sha256": "f" * 64,
-           "width": 1920, "height": 1080, "clips": [{"start": 3, "end": 8, "description": "圆顶打开"}]}]}
+           "width": 1920, "height": 1080, "topic_tags": ["圆顶"],
+           "clips": [{"start": 3, "end": 8, "description": "圆顶打开"}]}]}
 HISTORY = {"id": "old", "title": "天文台的第一台望远镜", "url": "https://news.cctv.com/before",
            "text": OLD + "这是观测队留下的记录。" * 9, "background_only": True}
 TOPIC = {"title": "天文台的镜头", "source_ids": ["new"]}
@@ -100,6 +101,64 @@ def test_only_preflight_can_supply_a_shot_and_its_times():
             checked(wrong)
     raw["visual_requests"][0]["shot_key"] = ""
     assert checked(raw)["visual_requests"][0]["clip"] is None
+
+
+def test_unscreened_page_caption_is_a_lead_until_an_actual_frame_is_observed():
+    clips = desk.video_clips([CURRENT])
+    clips[0]["reviewed"] = False
+    raw = packet()
+
+    def validate():
+        result = desk.validate_research(raw, [CURRENT, HISTORY], ["new"], clips)
+        return result["visual_requests"][0]["clip"]
+
+    assert validate()["preview_only"]
+    clips[0]["sample_times"] = [3.5, 4.5, 5.5, 6.5]
+    raw["visual_requests"][0].update(sample_time=4, observed_picture="两侧圆顶向外滑动",
+                                      source_url="https://example.org/")
+    with pytest.raises(ValueError, match="sample_time"):
+        validate()
+    raw["visual_requests"][0]["sample_time"] = 4.5
+    clip = validate()
+    assert clip["source_url"] == CURRENT["url"] and not clip["preview_only"]
+    assert clip["sample_time"] == 4.5 and clip["observed_picture"] == "两侧圆顶向外滑动"
+    clips[0]["preview_only"] = True
+    assert validate()["preview_only"]
+
+
+def test_real_preflight_frames_are_timestamped_and_an_unverified_file_is_never_attached(tmp_path):
+    import hashlib
+    import json
+    import subprocess
+    from PIL import Image
+    from services.factory_shot_samples import sample_shots
+
+    source = "c" * 20
+    folder = tmp_path / source
+    folder.mkdir()
+    url = "https://cdn.openai.com/test/observation.mp4"
+    name = hashlib.sha256(url.encode()).hexdigest()[:20]
+    movie = folder / (name + ".mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=4",
+                    "-threads", "1", "-c:v", "libx264", str(movie)], check=True)
+    digest = hashlib.sha256(movie.read_bytes()).hexdigest()
+    asset = {"id": name, "sha256": digest, "motion_verified": True, "url": url}
+    clip = {"source_id": source, "shot_key": "v3", "sha256": digest, "start": 1.0, "end": 3.0}
+
+    def render(record):
+        (folder / "manifest.json").write_text(json.dumps({"assets": [record]}))
+        return sample_shots(tmp_path, [clip], tmp_path, lambda: None)
+
+    assert not render({**asset, "motion_verified": False})
+    assert not render({**asset, "url": "https://example.org/file.mp4", "path": str(movie)})
+    assert not render({**asset, "sha256": "a" * 64})
+    images = render(asset)
+    assert len(images) == 1
+    with Image.open(images[0]) as image:
+        assert image.size == (1152, 188)
+    assert clip.pop("sample_times") == pytest.approx([1.25, 1.75, 2.25, 2.75], abs=.045)
+    movie.write_bytes(b"replaced")
+    assert not render(asset) and "sample_times" not in clip
 
 
 @pytest.mark.parametrize("problem", ["bad_index", "missing", "uncited", "invention", "same"])

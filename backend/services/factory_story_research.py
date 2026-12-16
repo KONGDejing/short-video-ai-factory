@@ -154,6 +154,7 @@ def video_clips(sources):
                     continue
                 clips.append({"shot_key": f"v{len(clips) + 1}", "sha256": digest, "source_id": source["id"],
                               "preview_only": bool(asset.get("preview_only") or not hd),
+                              "reviewed": bool(asset.get("topic_tags")),
                               "title": str(asset.get("title") or source.get("title") or "")[:140],
                               "start": start, "end": end, "width": asset.get("width"), "height": asset.get("height"),
                               "description": str(window.get("description") or asset.get("description") or "")[:240]})
@@ -209,6 +210,16 @@ def validate_research(packet, sources, primary_ids, clips):
         shot = available.get(key) if isinstance(key, str) else None
         if key and (not shot or shot["source_id"] != row["source_id"]):
             raise ValueError("镜头编号或出处与已预检视频不符")
+        if shot:
+            shot = {**shot, "source_url": by_id[shot["source_id"]]["url"]}
+            if shot.get("sample_times"):
+                at = row.get("sample_time")
+                if type(at) not in (int, float) or at not in shot["sample_times"]:
+                    raise ValueError("sample_time 必须准确选用该镜头 sample_times 中实际抽取的一帧")
+                shot.update(sample_time=at, observed_picture=_text(row, "observed_picture", 4))
+            elif not shot.get("reviewed"):
+                # Unscreened page captions alone cannot establish what happens in a scene.
+                shot["preview_only"] = True
         requests.append({"fact_index": index, "source_id": row["source_id"],
                          "needed_picture": _text(row, "needed_picture"), "clip": shot})
     return {"version": 1, "facts": facts, "visual_requests": requests,

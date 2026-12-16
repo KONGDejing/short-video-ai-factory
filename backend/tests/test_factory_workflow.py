@@ -170,15 +170,27 @@ def _seed_item(sessions, **updates):
 @pytest.mark.parametrize("owner,desk", [("producer", "researcher"), ("producer2", "researcher"),
                                          ("producer3", "researcher3")])
 def test_assigned_story_research_precedes_writing_and_is_reused(isolated_factory, monkeypatch, owner, desk):
-    from services import factory_story_research
+    from services import factory_story_research, factory_shot_samples
     monkeypatch.setattr(factory_story_research, "_references", lambda *_: [])
+    monkeypatch.setattr(factory_service.settings, "FACTORY_MODEL_PROVIDER", "codex")
+
+    def frames(intake, clips, output, check):
+        assert intake.name == "source-intake"
+        clips[0]["sample_times"] = [1, 2, 3, 4]
+        image = output / "review.jpg"
+        image.touch()
+        return [image]
+
+    monkeypatch.setattr(factory_shot_samples, "sample_shots", frames)
     run_id, item_id = _seed_item(isolated_factory)
     past = "In 2020, the group published its first tutorial for students."
     history = {**SOURCE, "id": "context", "title": "First tutorial", "url": "https://huggingface.co/tutorial",
                "text": past + " It was available in English."}
     with isolated_factory() as db:
         run, item = db.get(FactoryRun, run_id), db.get(FactoryItem, item_id)
-        run.sources = [SOURCE, history]
+        asset = {"sha256": "4" * 64, "width": 1920, "height": 1080,
+                 "clips": [{"start": 0, "end": 5, "description": "演示步骤"}]}
+        run.sources = [{**SOURCE, "visual_assets": [asset]}, history]
         run.settings_snapshot = {**run.settings_snapshot, "story_research_version": 1}
         item.brief = {**item.brief, "editor_id": owner}
         db.commit()
@@ -186,7 +198,8 @@ def test_assigned_story_research_precedes_writing_and_is_reused(isolated_factory
            "description": "先交代这套教程从哪里来，结合原文展示这次作者演示的操作顺序，不能把教程页面说成已经完成了测试。",
            "facts": [{"role": "history", "when": "2020", "source_id": "context", "claim": "发布初版", "evidence_quote": past},
                      {"role": "current", "source_id": SOURCE["id"], "claim": "这是教程", "evidence_quote": SOURCE["text"]}],
-           "visual_requests": [{"source_id": SOURCE["id"], "fact_index": 1, "needed_picture": "真实页面", "shot_key": ""}]}
+           "visual_requests": [{"source_id": SOURCE["id"], "fact_index": 1, "needed_picture": "真实页面",
+                                "shot_key": "v1", "sample_time": 2, "observed_picture": "左侧菜单展开"}]}
     lines = ["第一版是在二〇二〇年发布的", "这是经过审核的教程"]
     copy = {"title": "一份教程的变化", "script": "。".join(lines) + "。对照教学过程，哪些步骤还缺真实的效果记录？" * 4,
             "source_ids": [SOURCE["id"], "context"]}
@@ -196,9 +209,13 @@ def test_assigned_story_research_precedes_writing_and_is_reused(isolated_factory
     factory_service._write_and_review(run_id, item_id)
     assert [x.args[1] for x in calls.call_args_list] == [desk, desk, "writer", "writer", "reviewer"]
     assert calls.call_args_list[0].args[2]["task_mode"] == "topic_research"
+    attached = calls.call_args_list[0].kwargs["image_paths"]
+    assert calls.call_args_list[1].kwargs["image_paths"] == attached
+    assert not attached[0].exists() and "image_paths" not in calls.call_args_list[2].kwargs
     assert calls.call_args_list[1].args[2]["format_feedback"]
     writer = calls.call_args_list[2].args[2]
     assert writer["brief"]["research_packet"]["facts"][0]["when"] == "2020"
+    assert writer["brief"]["research_packet"]["visual_requests"][0]["clip"]["observed_picture"] == "左侧菜单展开"
     assert "research_background_sources" not in writer["brief"]
     assert "evidence_use" in calls.call_args_list[3].args[2]["review_feedback"]["reason"]
     with isolated_factory() as db:
