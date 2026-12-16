@@ -15,3 +15,9 @@
   bypass a rejection; remove the private material and inspect the outgoing diff.
 - A new machine must start in standby until the old production machine is
   stopped. Preserve submission receipts and do not replay copied upload queues.
+
+# 科技视频采编
+
+- 指定科技选题后，小探或小探3先查原始报道和历史节点，核对视频出处、实际动作、时间码与画质。区分当期事实、背景、观点和待补画面。
+- 小文从真实反差或日常体验开场，用细节推动转折，让画面和口播一起兑现开头。借鉴优秀创作者的叙事方法，写原创台词，保留依据与口播原句的对应关系。
+- 工厂新批次自动交接采编资料。聊天点题单独试稿时，可用项目 Python 运行 scripts/prepare_story.py，传入标题、原文链接、历史来源和已看片段。草稿保存在 .runtime/story-drafts/，不会触发投稿。自定义剪辑也要沿用这份资料和分镜依据。

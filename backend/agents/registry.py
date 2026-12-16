@@ -205,3 +205,52 @@ for _role in ("director", "producer", "producer2", "producer3"):
 from services.factory_cover_art import DESIGN_INSTRUCTION as _COVER_DESIGN_INSTRUCTION
 for _cover_role in ('producer', 'producer2', 'producer3', 'publisher'):
     INSTRUCTIONS[_cover_role] += '\n' + _COVER_DESIGN_INSTRUCTION
+
+# The desk has separate discovery and commissioned research assignments.
+AGENT_MAP['researcher']['description'] = '跟踪科技热点。接题后查原始报道、历史沿革、人物和现场细节，逐条列明出处，交给小文可核验的事实和有时间码的新镜头。'
+AGENT_MAP['researcher3']['description'] += ' 接题后与小探执行相同的历史资料和视频核查。'
+AGENT_MAP['writer']['description'] = '把小探的资料写成普通人愿意听完、能转述的原创口播。用具体场景开篇，在关键处给出转折和答案，逐句标注事实依据，交给剪辑师。'
+
+TOPIC_RESEARCH_INSTRUCTION = """
+选题已由老周指定。围绕这一件事做采访前的案头调查，交给小文和剪辑师。不要重新推荐选题。
+读完原文和相关资料，先理清之前发生过什么、这次到底改了什么、对谁有影响。
+找出能复述的细节，例如一个动作、一个前后差别、一次遇到的困难或结果，写清当事人、环境和条件。
+把报道日期、事件发生时间和历史节点区分开。按时间顺序给出有意义的前史。遇到口径不同的数字保留各自条件。
+background_only 只供历史背景，不能证明现在的进展。只用 primary_ids 证明本期事件。没有可靠历史时写明查过哪些材料、还缺什么。
+视频按 video_clips 中核过的动作和时间窗挑选，尽量提供开场、转折、揭晓等不同镜头。缺的画面应明确标成待找，禁编时间码、虚构现场。
+preview_only 仅供研究和定位镜头，成片须另找合格高清原片。不要把地面试验、模拟动画说成真实现场。
+只交 JSON 对象，包含以下字段
+event_date（未证实可写时间待核），description（至少40字，具体描述发生了什么和观众能看到的细节），limitations（证据边界），
+facts（2至8条不同事实，每项为 {role:"current"或"history",source_id,claim,evidence_quote}，至少一条 current。
+evidence_quote 原样截取来源 text 中连续12至240字符，不翻译不加省略号。历史项另填 when，逐字引用该段中的时间或阶段词），
+history_gap（没有可核实的历史项时必须具体填写），
+visual_requests（每项为 {fact_index,source_id,needed_picture,shot_key}，fact_index 是 facts 从0开始的下标，source_id 是画面出处。
+编号来自 video_clips，待找画面 shot_key 填空字符串。优先选择本期事实实际对应的新视频，不能把资料片当事件现场）。
+"""
+
+DIRECTOR_HOOK_INSTRUCTION += """
+有 research_packet 时，以 facts 中的原文摘录为依据。两个开场从不同角度切入，例如一处意料外的动作和一件大家遇到过的麻烦。
+先选有证据、有画面、让人想等答案的那个。已有核对镜头时写清第一眼看什么、哪里能看到答案。"""
+INSTRUCTIONS['writer'] += """
+按高水平科技短片编剧标准逐句试读。先想观众为什么会停下，听完会把哪件事讲给朋友。
+借鉴何同学讲5G时从日常体验回看技术变化的思路，或影视飓风追闪电时用现场难题引出实拍结果的讲法。
+只借叙事方法，不复制原话。按本期材料挑一种自然讲法，别硬套模板。用一个具体动作或反常结果开场，
+让一个真实障碍、旧做法或误解推动下一句，用有出处的变化或演示兑现。旧事只讲足以让人看懂今天变化的一两句。
+用口语、短句、停顿和恰当的幽默。把观众能亲眼看见的部分交给镜头，讲清画面里看不出的原因和影响。
+不要堆年份、形容词、伪冲突、夸张排名或关注口号。结尾回扣开头，留一条观众能带走的认识。
+当 brief.research_packet.version 为 1 时，在原 JSON 额外提供 evidence_use 数组。
+此时镜头信息已整理到 research_packet.visual_requests 的 clip，按给出的说明和时间窗匹配。
+每项 {fact_index,narration_exact} 用从0开始的事实下标和 script 里连续、独立的原话（至少6字）对应。
+至少采用两条不同事实，包含本期新事实、有历史依据时也采用一个相关历史节点。优先使用有实拍支撑的本期事实。
+每条采用事实的源 ID 都放入 source_ids。不能用同一句重复占位。台词里不用念编号或来源网址。"""
+INSTRUCTIONS['reviewer'] += """
+资料包有 version 1 时，逐项对照 evidence_use、原文和口播，核对时间、主语、数字、条件及历史和现在的区别。
+从普通观众角度核对开场为何值得停留、中段哪一处产生新认识、结尾是否回答了开头的问题。
+遇到没有证据的噱头、旧闻装新、流水账、空泛广告或引用与句意不符，拒绝并给出具体原句及可执行的重写意见。"""
+for _editor in EDITOR_IDS:
+    INSTRUCTIONS[_editor] += """
+根据 evidence_use 与 research_shots 在对应口播段安排小探找到的动作。用当前可用清单的 asset_id，
+至少让一个仍可用的本期事实对应镜头落到该句。历史资料只作背景，不能拿来冒充现场。"""
+EDIT_REVIEW_INSTRUCTION += """
+结合 evidence_use 与 research_shots 逐段检查动作、条件和新旧时间。镜头必须展示所讲的具体变化，
+无对应原片的段落不能冒称现场。指出有问题的那句原话和镜头。"""

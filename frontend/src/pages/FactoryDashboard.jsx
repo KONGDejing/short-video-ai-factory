@@ -155,6 +155,53 @@ export function ManualPlatformChannels({ platforms }) {
   </section>
 }
 
+export function ResearchNotes({ item }) {
+  const packet = item.research_packet
+  if (packet?.version !== 1 || !Array.isArray(packet.facts)) return null
+  const uses = Array.isArray(item.evidence_use) ? item.evidence_use : []
+  const shots = Array.isArray(packet.visual_requests) ? packet.visual_requests : []
+  const cuts = Array.isArray(item.research_cuts) ? item.research_cuts : []
+  const count = new Set(uses.map(row => row.fact_index)).size
+  return (
+    <section aria-label="采编依据" className="space-y-3 break-words text-xs leading-6 text-slate-300">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <h5 className="flex items-center gap-2 font-medium text-sky-200"><BookOpen size={14} />{item.researcher_name || '小探'}的选题资料</h5>
+        <span className="text-slate-400">{packet.facts.length} 条事实 · {count ? '小文采用 ' + count + ' 条' : '等待写稿'} · {cuts.length} 处已排入分镜</span>
+      </div>
+      <p>{packet.description}</p>
+      {packet.history_gap && <p className="text-amber-200">历史资料待补 · {packet.history_gap}</p>}
+      <ol className="space-y-2">
+        {packet.facts.map((fact, index) => {
+          const source = safeLink(fact.url)
+          return (
+            <li key={index} className="space-y-1 rounded-lg border border-white/[0.07] bg-white/[0.02] p-3">
+              <div className="flex flex-wrap items-center gap-x-2 text-slate-400">
+                <span className={fact.role === 'history' ? 'text-amber-100' : 'text-emerald-200'}>
+                  {fact.role === 'history' ? '前史 · ' + fact.when : '本期 · ' + packet.event_date}
+                </span>
+                {source && <a target="_blank" rel="noreferrer" href={source} className="inline-flex min-w-0 items-center gap-1 underline underline-offset-2 hover:text-sky-200"><span className="truncate">{fact.title || '查看来源'}</span><ExternalLink className="shrink-0" size={11} /></a>}
+              </div>
+              <p className="text-sm text-slate-100">{fact.claim}</p>
+              <details><summary className="cursor-pointer text-slate-400">核对原文摘录</summary><blockquote className="border-l-2 border-white/15 pl-3 text-slate-400">{fact.evidence_quote}</blockquote></details>
+              {uses.filter(row => row.fact_index === index).map((row, i) => <p key={i} className="text-sky-200">口播 · {row.narration_exact}</p>)}
+              {shots.filter(row => row.fact_index === index).map(({ clip, needed_picture }, i) => {
+                const cut = clip && cuts.find(c => c.shot_key === clip.shot_key && c.fact_index === index)
+                const label = cut ? '分镜 ' + (cut.scene_index + 1) : clip?.preview_only ? '仅供研究' : clip ? '预检镜头' : '画面待补'
+                return <p key={i} className={clip && !clip.preview_only ? 'text-slate-300' : 'text-amber-200'}>
+                  {label} · {needed_picture}
+                  {cut?.timeline_start != null && <span className="block text-emerald-200">成片 {cut.timeline_start.toFixed(1)}–{cut.timeline_end.toFixed(1)} 秒</span>}
+                  {clip && <span className="block text-slate-400">原片 {clip.start}–{clip.end} 秒 {clip.title}</span>}
+                </p>
+              })}
+            </li>
+          )
+        })}
+      </ol>
+      <p className="text-slate-400">证据边界 · {packet.limitations}</p>
+    </section>
+  )
+}
+
 export function ContentCard({ item, index }) {
   const [expanded, setExpanded] = useState(false)
   const sources = Array.isArray(item.sources) ? item.sources : []
@@ -190,6 +237,7 @@ export function ContentCard({ item, index }) {
       {item.archive_download_url && <a href={safeLink(item.archive_download_url)} className="m-5 inline-flex rounded-lg bg-emerald-300/10 px-4 py-3 text-sm text-emerald-200">下载完整交付包 · 视频＋小红书/快手标题正文</a>}
       {packages.length > 0 && <div className="space-y-px border-t border-white/[0.05] bg-white/[0.04]">{packages.filter(pkg => item.distribution?.policy !== 'douyin-four-random-v1' || pkg.platform !== 'douyin' || item.distribution.douyin_selected).map(pkg => <ManualPackage key={pkg.platform} pkg={pkg} item={item} />)}</div>}
       {expanded && <div className="factory-enter space-y-5 border-t border-white/[0.06] p-5">
+        <ResearchNotes item={item} />
         <div><h5 className="mb-2 text-xs font-medium text-slate-400">原创口播稿</h5><p className="whitespace-pre-wrap break-words text-sm leading-7 text-slate-300">{item.script || '编剧尚未提交文案。'}</p></div>
         {sources.length > 0 && <div><h5 className="mb-2 text-xs font-medium text-slate-400">资料来源</h5><div className="space-y-2">{sources.map((source, i) => { const url = typeof source === 'string' ? source : source.url; return <a key={`${url}-${i}`} href={safeLink(url)} target="_blank" rel="noreferrer" className="flex items-start gap-2 break-all text-xs leading-relaxed text-sky-300/75 hover:text-sky-200"><ExternalLink size={12} className="mt-0.5 shrink-0" />{typeof source === 'string' ? source : source.title || source.name || source.url}{source.published_at && <span className="shrink-0 text-slate-500">{formatDate(source.published_at)}</span>}</a> })}</div></div>}
         {(review.summary || review.reason || issues.length > 0 || review.score != null) && <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3"><h5 className="mb-2 flex items-center gap-2 text-xs text-slate-400"><ShieldCheck size={14} />审核意见{review.score != null && <span className="ml-auto text-emerald-300">{asText(review.score)} 分</span>}</h5>{(review.summary || review.reason) && <p className="text-xs leading-relaxed text-slate-400">{asText(review.summary || review.reason)}</p>}{issues.map((issue, i) => <p key={i} className="mt-1 text-xs text-amber-300/80">{asText(issue)}</p>)}</div>}

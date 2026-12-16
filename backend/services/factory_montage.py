@@ -85,7 +85,7 @@ def _compact(text: str) -> str:
     return re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", text.lower())
 
 
-def _anchor_time(anchor: str, cues: list[dict]) -> float | None:
+def _anchor_time(anchor: str, cues: list[dict], *, at_end=False) -> float | None:
     needle = _compact(anchor)
     if len(needle) < 4:
         return None
@@ -93,10 +93,12 @@ def _anchor_time(anchor: str, cues: list[dict]) -> float | None:
     position = "".join(_compact(c["text"]) for c in cues).find(needle)
     if position < 0:
         return None
+    if at_end:
+        position += len(needle) - 1
     offset = 0
     for cue, length in zip(cues, lengths):
         if position < offset + length:
-            fraction = (position - offset) / max(1, length)
+            fraction = (position - offset + int(at_end)) / max(1, length)
             return cue["start"] + fraction * (cue["end"] - cue["start"])
         offset += length
     return None

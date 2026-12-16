@@ -98,7 +98,22 @@ def request_model(runtime, *, system, messages, max_tokens, temperature, image_p
 
 
 def compact_payload(payload):
-    """Keep original evidence, but send a paper's full text only once per call."""
+    """Keep original evidence without repeatedly sending production and preflight records."""
+    brief = payload.get("brief") or payload.get("script") or {}
+    packet = brief.get("research_packet") if isinstance(brief, dict) else None
+    if isinstance(packet, dict) and packet.get("version") == 1 and payload.get("sources"):
+        # The desk saw the full articles. The hook decision can use the selected
+        # quotes. Both the writer and the independent reviewer still see the text.
+        fields = {"id", "title", "url", "published_at", "kind", "background_only", "evidence_scope"}
+        if payload.get("task_mode") != "hook_plan":
+            fields.add("text")
+        payload = {**payload, "sources": [{k: v for k, v in source.items() if k in fields}
+                                          for source in payload["sources"]]}
+        if payload.get("previous_script"):
+            payload["previous_script"] = {k: v for k, v in payload["previous_script"].items()
+                                          if k not in ("research_packet", "engagement_plan", "sources")}
+        if payload.get("task_mode") == "script_review":
+            payload["script"] = {k: v for k, v in brief.items() if k != "sources"}
     source_pages = any(s.get("pages") for s in payload.get("sources", []) if isinstance(s, dict))
     asset_pages = any(a.get("paper_page") for a in payload.get("available_assets", []) if isinstance(a, dict))
 
@@ -129,6 +144,9 @@ def call_agent(run_id, agent_id, payload, max_tokens=2400, *, _format_retry=Fals
         instruction = VISUAL_MATCH_INSTRUCTION
     if agent_id == "director" and payload.get("task_mode") == "hook_plan":
         instruction = DIRECTOR_HOOK_INSTRUCTION
+    if agent_id in ("researcher", "researcher3") and payload.get("task_mode") == "topic_research":
+        from agents.registry import TOPIC_RESEARCH_INSTRUCTION
+        instruction = TOPIC_RESEARCH_INSTRUCTION
     response = None
     for attempt in range(3):
         ensure_memory_available()

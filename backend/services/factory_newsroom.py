@@ -26,12 +26,12 @@ def validate_packet(packet, sources):
     by_id = {s["id"]: s for s in sources}
     facts = packet.get("facts") if isinstance(packet, dict) else None
     if not isinstance(facts, list) or not 1 <= len(facts) <= 12:
-        raise ValueError("小探3尚未交付可核验事实，不能开始热点制作")
+        raise ValueError("尚未交付可核验事实，不能开始热点制作")
     normalize = lambda text: re.sub(r"\s+", " ", text).strip()
     for fact in facts:
         if not isinstance(fact, dict):
             raise ValueError("素材事实格式无效")
-        source = by_id.get(fact.get("source_id"))
+        source = by_id.get(fact.get("source_id")) if isinstance(fact.get("source_id"), str) else None
         quote = fact.get("evidence_quote")
         if not source or source.get("kind") == "reference_index" or not source.get("url") or not source.get("text"):
             raise ValueError("热点事实必须来自真实正文，监测索引不能当事件证据")
@@ -43,6 +43,7 @@ def validate_packet(packet, sources):
         if not isinstance(packet.get(key), str) or not packet[key].strip():
             raise ValueError("素材交接必须明确事件日期和证据边界")
     requests = packet.get("visual_requests")
-    if not isinstance(requests, list) or not requests or any(not isinstance(r, dict) or r.get("source_id") not in by_id or not r.get("needed_picture") for r in requests):
+    if not isinstance(requests, list) or not requests or any(not isinstance(r, dict) or not isinstance(r.get("source_id"), str)
+            or r["source_id"] not in by_id or not r.get("needed_picture") for r in requests):
         raise ValueError("素材交接必须列出有来源的具体画面需求")
     return packet

@@ -20,8 +20,23 @@ vm.runInNewContext(result.outputFiles[0].text, {
   module, exports: module.exports, require: name => name === 'react' ? hookReact : require(name),
   fetch: forbidden, setInterval: forbidden, setTimeout: forbidden,
 })
-const { SettingsPanel, ManualPackage, ManualDeliveryPlan, ManualPlatformChannels, ContentCard } = module.exports
+const { SettingsPanel, ManualPackage, ManualDeliveryPlan, ManualPlatformChannels, ContentCard, ResearchNotes } = module.exports
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props))
+
+test('research connects original sources with narration and planned cuts and does not relabel missing footage', () => {
+  assert.equal(render(ResearchNotes, { item: { research_packet: { facts: [] } } }), '')
+  const html = render(ResearchNotes, { item: { researcher_name: '小探3', research_packet: {
+    version: 1, event_date: '本周', description: '观测变化', limitations: '未测量其他条件',
+    facts: [{ role: 'history', when: '去年', claim: '旧纪录', url: 'javascript:alert(1)', evidence_quote: '原始记录' },
+      { role: 'current', claim: '现场实拍', title: '发布页', url: 'https://www.nasa.gov/' }],
+    visual_requests: [{ fact_index: 0, needed_picture: '原来的观测站' },
+      { fact_index: 1, needed_picture: '展开天线', clip: { start: 4, end: 9, shot_key: 'v2' } }],
+  }, evidence_use: [{ fact_index: 1, narration_exact: '天线伸开了' }],
+  research_cuts: [{ fact_index: 1, shot_key: 'v2', scene_index: 2, timeline_start: 12, timeline_end: 14.2 }] } })
+  assert.ok(html.includes('成片 12.0–14.2 秒'))
+  for (const phrase of ['小探3的选题资料', '小文采用 1 条', '前史 · 去年', '口播 · 天线伸开了', '画面待补', '分镜 3', '4–9 秒', '原始记录', 'https://www.nasa.gov/']) assert.ok(html.includes(phrase), phrase)
+  assert.ok(!html.includes('javascript:'))
+})
 const handoff = {
   title: '定稿标题', description: '最终发布正文\n#科技 #论文\nAI制作说明样例', caption: '旧版正文', tags: ['科技', '论文'], cover_text: '封面文字样例',
   hooks: ['开场一', '开场二', '开场三'], follow_prompt: '关注句样例', ai_disclosure: 'AI制作说明样例',

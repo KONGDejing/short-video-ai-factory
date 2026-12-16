@@ -165,6 +165,9 @@ def run_detail(db, run):
             "script": content.get("script", ""), "hook": content.get("hook", ""),
             "engagement_plan": item.brief.get("engagement_plan"),
             "research_packet": item.brief.get("research_packet"),
+            "researcher_name": AGENT_MAP.get(item.brief.get("researcher_id"), {}).get("name"),
+            "evidence_use": content.get("evidence_use", []),
+            "research_cuts": content.get("research_cuts", []),
             "scenes": content.get("scenes", []), "sources": content.get("sources", []),
             "review": item.review or {}, "media_quality": media.get("quality", {}),
             "local_cleanup": media.get('local_cleanup'),
@@ -272,6 +275,7 @@ def start_run(db, target_count=None, trigger="manual", schedule_key=None, releas
     config["max_llm_calls"] = max(config["max_llm_calls"], target * 12 + 12)
     config["engagement_required"] = True
     config["director_hook_required"] = True
+    config["story_research_version"] = 1
     config["max_total_tokens"] = settings.FACTORY_MAX_TOTAL_TOKENS
     if release_slot_ids is not None:
         config["release_slot_ids"] = list(release_slot_ids)
@@ -487,7 +491,9 @@ def _eligible_candidates(candidates, sources, visual_style, *, with_diagnostics=
             reasons.append({"code": "missing_visual_support_reason", "message": "辅助画面须说明与本题的具体关系和证据边界"})
         diagnostics.append({**row, "accepted": not reasons, "reasons": reasons})
         if not reasons:
-            eligible.append(candidate)
+            # Only the assigned desk and director may complete these stages.
+            reserved = {"research_packet", "research_background_sources", "researcher_id", "engagement_plan"}
+            eligible.append({k: v for k, v in candidate.items() if k not in reserved})
     return (eligible, diagnostics) if with_diagnostics else eligible
 
 
@@ -978,6 +984,60 @@ def _ensure_visual_support(run_id, item_id):
          {"item_id": item_id, "paper_url": document["url"], "sha256": document["sha256"]})
 
 
+def _brief_for_script(brief):
+    # The original background text is already in the separate sources array.
+    return {k: v for k, v in brief.items() if k != "research_background_sources"}
+
+
+def _topic_handoff(run_id, item_id, owner, brief, sources):
+    from services.factory_story_research import (
+        archive_candidates, background_sources, validate_research, video_clips,
+    )
+
+    def candidates():
+        with SessionLocal() as db:
+            yield from archive_candidates(db, db.get(FactoryRun, run_id))
+
+    def check():
+        check_cancel(run_id)
+        ensure_memory_available()
+
+    researcher = "researcher3" if owner == "producer3" else "researcher"
+    name = AGENT_MAP[researcher]["name"]
+    emit(run_id, researcher, "material_research", f"{name}正在回查历史报道、现场细节和视频时间码",
+         detail={"item_id": item_id})
+    primary = _sources_for(brief["source_ids"], sources)
+    background, stats = background_sources(brief, primary, candidates(), check)
+    clips = video_clips(sources)
+    documents = [*sources, *background]
+    task = {"task_mode": "topic_research", "brief": brief, "primary_ids": brief["source_ids"],
+            "sources": [{k: s[k] for k in ("id", "title", "url", "text", "kind", "published_at", "background_only")
+                         if k in s} for s in documents],
+            "video_clips": [{k: v for k, v in clip.items() if k != "sha256"} for clip in clips],
+            "search": stats}
+    for attempt in range(2):
+        check()
+        result = call_agent(run_id, researcher, task, max_tokens=3200, work_kind="rework" if attempt else "initial")
+        try:
+            packet = validate_research(result, documents, brief["source_ids"], clips)
+            break
+        except ValueError as exc:
+            emit(run_id, researcher, "research_revision", str(exc), "rejected", {"item_id": item_id})
+            if attempt:
+                raise
+            task = {**task, "format_feedback": str(exc)}
+    cited = {f["source_id"] for f in packet["facts"]}
+    packet["search"] = {**stats, "preflight_clips": len(clips)}
+    brief = {**brief, "research_packet": packet, "researcher_id": researcher,
+             "research_background_sources": [s for s in background if s["id"] in cited]}
+    _save_item(item_id, brief=brief)
+    verified = sum(bool(row["clip"]) for row in packet["visual_requests"])
+    emit(run_id, researcher, "material_handoff",
+         f"{name}已交付{len(packet['facts'])}条事实、{verified}个预检镜头，等待小文写稿",
+         "completed", {"item_id": item_id, **packet["search"]})
+    return brief
+
+
 @item_usage("script")
 def _write_and_review(run_id, item_id):
     with SessionLocal() as db:
@@ -1000,6 +1060,7 @@ def _write_and_review(run_id, item_id):
         max_revisions, revisions = run.settings_snapshot.get("max_revisions", 1), item.revisions
         engagement_required = run.settings_snapshot.get("engagement_required", False)
         director_hook_required = run.settings_snapshot.get("director_hook_required", False)
+        commissioned = run.settings_snapshot.get("story_research_version") == 1
         event_headline_required = run.settings_snapshot.get("event_headline_required", False)
         owner = editor_id(item)
         target_duration = run.settings_snapshot.get("target_duration_seconds")
@@ -1012,7 +1073,11 @@ def _write_and_review(run_id, item_id):
     if style:
         brief = {**brief, "platform_style": style}
         _save_item(item_id, brief=brief)
-    if owner == "producer3" and not brief.get("research_packet"):
+    if commissioned:
+        if not brief.get("research_packet"):
+            brief = _topic_handoff(run_id, item_id, owner, brief, sources)
+        sources = [*sources, *brief.get("research_background_sources", [])]
+    elif owner == "producer3" and not brief.get("research_packet"):
         from services.factory_newsroom import validate_packet
         emit(run_id, "researcher3", "material_research", "小探3正在核对热点原文、事件日期与所需画面，交接给小影3")
         packet = call_agent(run_id, "researcher3", {"brief": brief, "sources": sources}, work_kind="initial")
@@ -1025,7 +1090,7 @@ def _write_and_review(run_id, item_id):
         plan = brief.get("engagement_plan")
         if not plan:
             emit(run_id, "director", "hook_planning", "老周正在确定两版开场、正文兑现方式、首镜头证据与关注价值")
-            plan = call_agent(run_id, "director", {"task_mode": "hook_plan", "brief": brief, "sources": sources, "strategy": STRATEGY}, work_kind="initial")
+            plan = call_agent(run_id, "director", {"task_mode": "hook_plan", "brief": _brief_for_script(brief), "sources": sources, "strategy": STRATEGY}, work_kind="initial")
             validate_engagement_plan(plan, sources)
             brief = {**brief, "engagement_plan": plan}
             _save_item(item_id, brief=brief)
@@ -1046,7 +1111,7 @@ def _write_and_review(run_id, item_id):
         check_cancel(run_id)
         _save_item(item_id, status="writing", revisions=attempt, error=None)
         emit(run_id, "writer", "writing", f"{'修改' if prior else '撰写'}脚本：{brief['title']}")
-        content = call_agent(run_id, "writer", {"brief": brief, "sources": sources, "previous_script": prior,
+        content = call_agent(run_id, "writer", {"brief": _brief_for_script(brief), "sources": sources, "previous_script": prior,
             **title_instructions,
             "review_feedback": feedback, "strategy": STRATEGY, "editor_profile": editor_profile(owner), "recent_follow_prompts": recent_prompts,
             "target_duration_seconds": target_duration,
@@ -1064,6 +1129,9 @@ def _write_and_review(run_id, item_id):
                 content["title"] = validate_event_headline(content["title"])
                 content["event_headline"] = True
             _sources_for(content.get("source_ids", []), sources)
+            if commissioned:
+                from services.factory_story_research import validate_evidence_use
+                content["evidence_use"] = validate_evidence_use(content, brief["research_packet"])
             breaking_id = run.settings_snapshot.get('breaking_news_source_id')
             if breaking_id and breaking_id not in content['source_ids']:
                 raise ValueError('口播必须引用触发本轮热点的事件原文')
@@ -1084,7 +1152,8 @@ def _write_and_review(run_id, item_id):
         if style:
             content["platform_style"] = style
         content["editorial_policy_version"] = run.settings_snapshot.get("editorial_policy_version", 1)
-        content["sources"] = [{k: s.get(k) for k in ("id", "title", "url", "published_at", "fetched_at", "kind")} for s in sources]
+        content["sources"] = [{k: s.get(k) for k in ("id", "title", "url", "published_at", "fetched_at", "kind")}
+                              | ({"background_only": True} if s.get("background_only") else {}) for s in sources]
         if brief.get("paper_document"):
             content["paper_document"] = brief["paper_document"]
             if brief["paper_document"].get("kind") in {'technical_report', 'official_document'}:
@@ -1241,8 +1310,12 @@ def _editing_assets(content, assets):
 
 
 def _plan_edit(run_id, content, assets, visual_style, owner="producer", timing=None, initial_feedback=None):
+    from services.factory_story_research import matching_shots, trace_edit
     editor_content = {k: v for k, v in content.items() if k != 'production_status'}
     selected_assets = _editing_assets(content, assets)
+    research_shots = matching_shots(content, selected_assets, timing)
+    if research_shots:
+        editor_content["research_shots"] = research_shots
     available = [{k: a.get(k) for k in ("id", "kind", "description", "source_title", "topic_tags", "clips", "paper_page", "document_kind", "reference_source_url", "source_chain")} for a in selected_assets]
     feedback = dict(initial_feedback or {})
     if not feedback and content.get("editing_feedback"):
@@ -1261,6 +1334,7 @@ def _plan_edit(run_id, content, assets, visual_style, owner="producer", timing=N
                     "如先讲真机再讲仿真，按对应口播分别锚定两段。仿真、倍速和实测标签只放在有对应证据的段落。"
                 )} if timing else {})}, max_tokens=6500,
             work_kind="rework" if feedback or prior_edit else "initial")
+        arrangement.pop("research_cuts", None)
         scenes = arrangement.get("scenes", [])
         try:
             if isinstance(scenes, list):
@@ -1283,6 +1357,8 @@ def _plan_edit(run_id, content, assets, visual_style, owner="producer", timing=N
                         from services.factory_cut_allocator import allocate_cut_plan
                         exact_plan = allocate_cut_plan({**content, 'scenes': scenes}, timing['cues'], assets, timing['duration'])
                     arrangement['actual_cut_plan'] = exact_plan
+                if research_shots:
+                    arrangement["research_cuts"] = trace_edit(research_shots, scenes, exact_plan)
                 if content.get("paper_document"):
                     from services.factory_papers import validate_paper_scenes, highlight_rectangles
                     validate_paper_scenes(scenes, assets, content.get("document_evidence_sources"))
@@ -1360,12 +1436,12 @@ def _render(run_id, item_id):
         emit(run_id, owner, "paper_picture_matching", "口播已定稿，匹配真实论文页、图表及同论文作者演示", "completed")
     elif visual_style == "tech_montage":
         from services.factory_papers import is_paper_story
-        if is_paper_story(brief, content.get("sources", [])):
+        visual_sources = [s for s in content.get("sources", []) if not s.get("background_only")]
+        if is_paper_story(brief, visual_sources):
             raise ValueError("论文讲解尚未取得真实原文，请先读取论文并重写口播，不能用背景演示填充")
         researcher = "researcher3" if owner == "producer3" else "researcher"
         emit(run_id, researcher, "visual_research", "正在获取与本条来源对应的真实演示视频")
         from services.factory_visuals import collect_visuals
-        visual_sources = list(content.get("sources", []))
         if brief.get("visual_source_ids"):
             visual_sources.extend(_sources_for(brief["visual_source_ids"], run_sources))
             content = {**content, "background_visuals": True, "visual_support_reason": brief.get("visual_support_reason")}
@@ -1452,6 +1528,7 @@ def _render(run_id, item_id):
                or not all(isinstance(a, str) and a in known for a in s["asset_ids"]) for s in scenes):
             raise ValueError("镜头计划引用了不存在的演示素材")
     content = {**content, "editor_id": owner, "scenes": scenes, "visual_note": arrangement.get("visual_note", ""),
+               "research_cuts": arrangement.get("research_cuts", []),
                "editorial_review": arrangement.get("editorial_review", {}),
                "actual_cut_plan": arrangement.get('actual_cut_plan')}
     _save_item(item_id, content=content)

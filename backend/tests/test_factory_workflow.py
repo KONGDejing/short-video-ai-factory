@@ -167,6 +167,53 @@ def _seed_item(sessions, **updates):
         return run.id, item.id
 
 
+@pytest.mark.parametrize("owner,desk", [("producer", "researcher"), ("producer2", "researcher"),
+                                         ("producer3", "researcher3")])
+def test_assigned_story_research_precedes_writing_and_is_reused(isolated_factory, monkeypatch, owner, desk):
+    from services import factory_story_research
+    monkeypatch.setattr(factory_story_research, "_references", lambda *_: [])
+    run_id, item_id = _seed_item(isolated_factory)
+    past = "In 2020, the group published its first tutorial for students."
+    history = {**SOURCE, "id": "context", "title": "First tutorial", "url": "https://huggingface.co/tutorial",
+               "text": past + " It was available in English."}
+    with isolated_factory() as db:
+        run, item = db.get(FactoryRun, run_id), db.get(FactoryItem, item_id)
+        run.sources = [SOURCE, history]
+        run.settings_snapshot = {**run.settings_snapshot, "story_research_version": 1}
+        item.brief = {**item.brief, "editor_id": owner}
+        db.commit()
+    raw = {"event_date": "未确认", "limitations": "只有教程",
+           "description": "先交代这套教程从哪里来，结合原文展示这次作者演示的操作顺序，不能把教程页面说成已经完成了测试。",
+           "facts": [{"role": "history", "when": "2020", "source_id": "context", "claim": "发布初版", "evidence_quote": past},
+                     {"role": "current", "source_id": SOURCE["id"], "claim": "这是教程", "evidence_quote": SOURCE["text"]}],
+           "visual_requests": [{"source_id": SOURCE["id"], "fact_index": 1, "needed_picture": "真实页面", "shot_key": ""}]}
+    lines = ["第一版是在二〇二〇年发布的", "这是经过审核的教程"]
+    copy = {"title": "一份教程的变化", "script": "。".join(lines) + "。对照教学过程，哪些步骤还缺真实的效果记录？" * 4,
+            "source_ids": [SOURCE["id"], "context"]}
+    valid = {**copy, "evidence_use": [{"fact_index": i, "narration_exact": s} for i, s in enumerate(lines)]}
+    calls = Mock(side_effect=[{}, raw, copy, valid, {"approved": True, "score": 90}])
+    monkeypatch.setattr(factory_service, "call_agent", calls)
+    factory_service._write_and_review(run_id, item_id)
+    assert [x.args[1] for x in calls.call_args_list] == [desk, desk, "writer", "writer", "reviewer"]
+    assert calls.call_args_list[0].args[2]["task_mode"] == "topic_research"
+    assert calls.call_args_list[1].args[2]["format_feedback"]
+    writer = calls.call_args_list[2].args[2]
+    assert writer["brief"]["research_packet"]["facts"][0]["when"] == "2020"
+    assert "research_background_sources" not in writer["brief"]
+    assert "evidence_use" in calls.call_args_list[3].args[2]["review_feedback"]["reason"]
+    with isolated_factory() as db:
+        item = db.get(FactoryItem, item_id)
+        assert item.content["sources"][1]["background_only"] is True
+        assert item.review["approved"] and item.brief["researcher_id"] == desk
+        item.review, item.revisions = {"approved": False, "reason": "按实测时长返工"}, 0
+        db.commit()
+    calls.reset_mock()
+    calls.side_effect = [valid, {"approved": True, "score": 94}]
+    factory_service._write_and_review(run_id, item_id)
+    assert [x.args[1] for x in calls.call_args_list] == ["writer", "reviewer"]
+    assert len(calls.call_args_list[0].args[2]["sources"]) == 2
+
+
 def test_malformed_script_is_returned_to_writer_with_bounded_feedback(isolated_factory, monkeypatch):
     run_id, item_id = _seed_item(isolated_factory)
     valid = {"title": "有出处的指南", "script": "这是来源支持的介绍，建议关注具体使用边界。" * 6,
