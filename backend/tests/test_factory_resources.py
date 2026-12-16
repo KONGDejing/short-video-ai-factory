@@ -32,6 +32,20 @@ def test_independent_thresholds_stop_work_without_allocating_memory(normal, chan
         resources.ensure_memory_available()
 
 
+def test_default_limit_pauses_at_24_gib_without_relaxing_host_reserve(normal, monkeypatch):
+    limit = type(resources.settings).model_fields["FACTORY_MAX_MEMORY_GIB"].default
+    monkeypatch.setattr(resources.settings, "FACTORY_MAX_MEMORY_GIB", limit)
+    normal["project"] = 24 * resources.GIB - 1
+    state = resources.memory_state(fresh=True)
+    assert state["max_project_gib"] == 24 and not state["blocked"]
+    normal["project"] += 1
+    state = resources.memory_state(fresh=True)
+    assert state["blocked"] and "工程内存" in state["reason"]
+    normal.update(project=16 * resources.GIB, available=7 * resources.GIB)
+    state = resources.memory_state(fresh=True)
+    assert state["blocked"] and "可用内存" in state["reason"]
+
+
 def test_healthy_sample_and_unavailable_metrics(normal, monkeypatch):
     state = resources.memory_state(fresh=True)
     assert not state["blocked"] and state["project_gib"] == 2
