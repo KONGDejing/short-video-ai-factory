@@ -229,15 +229,10 @@ def save_review(db, platform, data, *, attempt=None, collected_at=None):
 
 def collect_due(db, now=None):
     """Reserve each attempt durably so restarts and failures cannot cause polling."""
-    import json
+    from services.factory_host_role import in_standby
     from services.factory_resources import memory_state
-    marker = ROOT / '.runtime/migration-restored.json'
-    if marker.exists():
-        try:
-            if json.loads(marker.read_text()).get('mode') != 'production':
-                return
-        except (ValueError, OSError):
-            return
+    if in_standby(ROOT / '.runtime/migration-restored.json'):
+        return
     now = now or datetime.now(timezone.utc)
     instant = now.astimezone(timezone.utc).replace(tzinfo=None)
     for platform in ANALYTICS_PLATFORMS:

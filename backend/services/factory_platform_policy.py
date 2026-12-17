@@ -5,6 +5,7 @@ publish switch separately pauses scheduled uploads without changing this scope.
 """
 import json
 from pathlib import Path
+from services.factory_host_role import STANDBY_MESSAGE, in_standby
 
 TRANSPORT_STATE = Path(__file__).resolve().parents[2] / '.runtime/creator-transport-status.json'
 
@@ -37,7 +38,7 @@ def publication_transport_state(platform):
 
 
 def effective_automation_enabled(platform):
-    return automation_enabled(platform) and publication_transport_state(platform).get('ready') is not False
+    return not in_standby() and automation_enabled(platform) and publication_transport_state(platform).get('ready') is not False
 
 
 def analytics_enabled(platform):
@@ -65,6 +66,8 @@ def automation_state(platform, *, limits=PLATFORM_LIMITS):
 
 
 def require_automation(platform):
+    if in_standby():
+        raise AutomationDisabled(STANDBY_MESSAGE)
     state = automation_state(platform)
     if not state["enabled"]:
         raise AutomationDisabled(state["reason"])

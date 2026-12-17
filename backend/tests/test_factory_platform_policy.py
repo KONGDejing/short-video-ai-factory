@@ -227,3 +227,52 @@ def test_factoryctl_install_does_not_create_or_replace_account_units(tmp_path, m
     assert all(unit.read_text() == "retained historical unit" for unit in old_units)
     assert len(list(directory.glob("*.service"))) == len(control.UNITS) + len(control.LEGACY_UNITS)
     command.assert_called_once_with("systemctl", "--user", "daemon-reload")
+
+
+@pytest.mark.parametrize("state", [
+    '{"mode":"standby","snapshot_mode":"stopped_source"}',
+    '{"mode":"production","snapshot_mode":"online_backup"}',
+    '{"mode":"production"}', 'null', '{',
+])
+def test_standby_blocks_linux_start_and_platform_commands(tmp_path, monkeypatch, state):
+    from services import factory_host_role as role
+    from services.factory_platform_policy import effective_automation_enabled
+    control = load_factoryctl()
+    command = Mock()
+    monkeypatch.setattr(control, "ROOT", tmp_path)
+    monkeypatch.setattr(control, "run", command)
+    marker = tmp_path / ".runtime/migration-restored.json"
+    marker.parent.mkdir()
+    marker.write_text(state)
+    monkeypatch.setattr(role, "MARKER", marker)
+    for action in ("start", "restart"):
+        with pytest.raises(SystemExit, match="待机"):
+            control.main([action])
+    command.assert_not_called()
+    for platform in ("douyin", "kuaishou"):
+        assert not effective_automation_enabled(platform)
+        with pytest.raises(AutomationDisabled, match="待机"):
+            require_automation(platform)
+    for action in ("stop", "status"):
+        control.main([action])
+    assert command.call_count == 2
+
+
+def test_standby_requires_an_explicit_takeover_of_a_stopped_snapshot(tmp_path, monkeypatch):
+    from services import factory_host_role as role
+    marker = tmp_path / ".runtime/migration-restored.json"
+    marker.parent.mkdir()
+    monkeypatch.setattr(role, "MARKER", marker)
+    assert not role.in_standby()
+    marker.symlink_to(tmp_path / "missing")
+    assert role.in_standby()
+    marker.unlink()
+    marker.write_text('{"mode":"production","snapshot_mode":"stopped_source"}')
+    assert not role.in_standby()
+    require_automation("douyin")
+    control = load_factoryctl()
+    command = Mock()
+    monkeypatch.setattr(control, "ROOT", tmp_path)
+    monkeypatch.setattr(control, "run", command)
+    control.main(["start"])
+    command.assert_called_once()

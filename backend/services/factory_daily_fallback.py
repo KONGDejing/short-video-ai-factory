@@ -3,9 +3,9 @@
 Uses the existing production worker and official-receipt publication gates.
 Calendar identity, jitter, retries and both destinations survive restarts.
 """
-import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from services.factory_host_role import in_standby
 from secrets import randbelow
 from zoneinfo import ZoneInfo
 
@@ -27,12 +27,7 @@ def utc(now):
 
 
 def standby():
-    if not STANDBY_MARKER.exists():
-        return False
-    try:
-        return json.loads(STANDBY_MARKER.read_text()).get('mode') != 'production'
-    except (OSError, ValueError):
-        return True
+    return in_standby(STANDBY_MARKER)
 
 
 def authorized(db, run):

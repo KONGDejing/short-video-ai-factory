@@ -8,6 +8,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+from services.factory_host_role import STANDBY_MESSAGE, in_standby
+
 PREFIX = "short-video-ai-factory"
 CREATOR_PLATFORMS = ("douyin", "kuaishou", "bilibili")
 UNITS = [f"{PREFIX}-{role}.service" for role in
@@ -77,6 +80,8 @@ def main(argv=None):
     parser.add_argument("action", choices=["install", "start", "stop", "restart", "status"])
     parser.add_argument("--port", type=int, default=3000)
     args = parser.parse_args(argv)
+    if args.action in {"start", "restart"} and in_standby(ROOT / ".runtime/migration-restored.json"):
+        raise SystemExit(STANDBY_MESSAGE)
     if args.action == "install":
         install(args.port)
     elif args.action == "start":

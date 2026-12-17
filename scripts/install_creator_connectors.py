@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from services.creator_connector import PLATFORMS, install_service
+from services.factory_host_role import STANDBY_MESSAGE, in_standby
 from services.factory_platform_policy import automation_enabled
 
 
@@ -47,6 +48,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--platform", nargs="+", choices=list(PLATFORMS), default=[p for p in PLATFORMS if automation_enabled(p)])
     args = parser.parse_args()
+    if in_standby():
+        raise SystemExit(STANDBY_MESSAGE)
     for platform in args.platform:
         if platform == 'kuaishou':
             subprocess.run([sys.executable, str(ROOT / 'scripts/beijing_proxy.py'), '--install', '--platform', platform],
