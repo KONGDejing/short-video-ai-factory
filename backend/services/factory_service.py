@@ -1851,7 +1851,15 @@ def _package(run_id, item_id):
                          "copy_path": str(copy_path), "cover_path": str(cover_path), "cover_design": cover_design,
                          "video_path": str(delivery_video), "delivery_quality": delivery_quality, "platform_style": style,
                          "source_media_fingerprint": media.get("fingerprint")})
-    _save_item(item_id, packages=packages, status='adapting' if new_distribution else 'completed', error=None)
+    from services.factory_output_store import archive
+    delivery = archive(FACTORY_DIR, run_id, item_id, content["title"], media, packages)
+    if delivery is not None:
+        media = {**media, "output_store": delivery}
+        if delivery["state"] == "pending":
+            emit(run_id, "publisher", "output_archive",
+                 "成片尚未归档，保留原件，待本地清理前再核对", "warning", {"item_id": item_id})
+    _save_item(item_id, packages=packages, status='adapting' if new_distribution else 'completed',
+               error=None, **({"media": media} if delivery is not None else {}))
     if new_distribution:
         from services.factory_original_archive import save_original_archive
         saved = save_original_archive(content, packages, media, directory, route)

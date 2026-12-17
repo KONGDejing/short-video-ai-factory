@@ -184,6 +184,21 @@ def cleanup_published_media(db, *, include_history=False, dry_run=False):
         receipts = _required_receipts(group, runs, jobs, slots, crosspost)
         if not receipts:
             continue
+        # Only new deliveries that opted into storage use this extra check.
+        # A transport error must neither remove the last copy nor re-post it.
+        unconfirmed = [item for item in group
+                       if (item.media or {}).get('output_store', {}).get('state') == 'pending']
+        if unconfirmed and not dry_run:
+            from services.factory_output_store import archive
+            for item in unconfirmed:
+                receipt = archive(root, item.run_id, item.id, (item.content or {}).get('title'),
+                                  item.media, item.packages or [])
+                if receipt and receipt.get('state') == 'verified':
+                    item.media = {**item.media, 'output_store': receipt}
+            db.commit()
+        if any(item.media['output_store']['state'] != 'verified' for item in unconfirmed):
+            result['deferred'] += 1
+            continue
         paths = set().union(*(_generated_paths(item, root) for item in group))
         if not paths:
             continue

@@ -57,6 +57,28 @@ def _receipt(db, item, platform, evidence, **result):
     return job
 
 
+def test_pending_archive_keeps_every_file_until_verified(factory_db, monkeypatch):
+    from services import factory_output_store
+    db, root = factory_db
+    work = _work(db, root)
+    work.item.media = {**work.item.media, 'output_store': {'state': 'pending'}}
+    _receipt(db, work.item, 'douyin', DOUYIN_RECEIPT)
+    attempts = []
+
+    def store(*args):
+        attempts.append(True)
+        return {'state': 'pending' if len(attempts) == 1 else 'verified'}
+
+    monkeypatch.setattr(factory_output_store, 'archive', store)
+    assert cleanup_published_media(db, include_history=True, dry_run=True)['files'] == 0
+    assert not attempts
+    assert cleanup_published_media(db, include_history=True)['deferred'] == 1
+    assert all(p.is_file() for p in (work.video, work.audio, work.package))
+    assert cleanup_published_media(db, include_history=True)['files'] == 3
+    assert work.item.media['output_store']['state'] == 'verified'
+    assert db.query(FactoryPublication).count() == 1
+
+
 def test_historical_sweep_requires_opt_in_and_preserves_receipt_and_metadata(factory_db):
     db, root = factory_db
     work = _work(db, root)
