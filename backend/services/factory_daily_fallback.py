@@ -227,6 +227,7 @@ def tick(db, config, now=None):
         return {'status': 'disabled'}
     if not set(owner.PLATFORMS) <= set(config.platforms or []):
         return {'status': 'blocked', 'message': '每日保底需要启用抖音和快手'}
+    _, today_start, _ = _day_bounds(config, now)
     # Resume an unfinished original before creating another. No historical replay.
     outstanding = db.query(FactoryWorkOrder).filter_by(kind=KIND).filter(
         FactoryWorkOrder.status.notin_(FINAL)).order_by(FactoryWorkOrder.due_at).all()
@@ -239,6 +240,13 @@ def tick(db, config, now=None):
                 item = db.query(FactoryItem).filter_by(run_id=run.id, status='completed').first()
                 if item:
                     return _publish(db, order, item, now)
+                # Preserve a failed planning order for diagnosis. Once its local
+                # day ends, exhausted retries with no output must not block the
+                # next day's assignment or trigger a replay of old material.
+                if (order.due_at < today_start and order.status == 'blocked'
+                        and run.status == 'failed' and run.active_slot is None
+                        and (order.evidence or {}).get('production_retries', 0) >= 2):
+                    continue
                 return _produce(db, order, run, now)
             except (ValueError, RuntimeError) as exc:
                 return _save(db, order, 'blocked', str(exc)[:500])

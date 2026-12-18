@@ -51,6 +51,41 @@ def test_weekend_one_persisted_jitter_and_no_duplicate(db, monkeypatch):
     assert db.query(FactoryRun).count() == 1 and order.due_at == due
 
 
+def test_exhausted_saturday_planning_does_not_block_sunday(db, monkeypatch):
+    cfg = db.get(FactoryConfig, 1)
+    saturday = NOW - timedelta(days=1)
+    old = daily._order(db, cfg, saturday)
+    old.evidence = {**old.evidence, 'production_retries': 2}
+    make_run(db, day='2026-12-12', status='failed', error='有效选题0个')
+    start = Mock(return_value=SimpleNamespace(id='sunday'))
+    monkeypatch.setattr(factory_service, 'start_run', start)
+    assert daily.tick(db, cfg, saturday)['status'] == 'blocked'
+    assert not start.called
+    failure = dict(old.evidence)
+    # 00:01 Sunday in Shanghai, still Saturday UTC.
+    assert daily.tick(db, cfg, NOW - timedelta(hours=8, minutes=59))['status'] == 'waiting'
+    assert daily.tick(db, cfg, NOW)['status'] == 'in_progress'
+    start.assert_called_once()
+    assert start.call_args.kwargs['schedule_key'] == 'daily-fallback:2026-12-13'
+    assert old.status == 'blocked' and old.evidence == failure
+
+
+def test_pending_publication_from_prior_day_takes_priority(db, monkeypatch):
+    cfg = db.get(FactoryConfig, 1)
+    old = daily._order(db, cfg, NOW - timedelta(days=1))
+    old.status = 'blocked'
+    old.evidence = {**old.evidence, 'production_retries': 2}
+    run = make_run(db, day='2026-12-12', status='failed')
+    item = FactoryItem(run_id=run.id, position=0, status='completed')
+    db.add(item)
+    db.commit()
+    publish = Mock(return_value={'status': 'in_progress'})
+    monkeypatch.setattr(daily, '_publish', publish)
+    daily.tick(db, cfg, NOW)
+    publish.assert_called_once_with(db, old, item, NOW)
+    assert db.query(FactoryWorkOrder).count() == 1
+
+
 def test_disabled_and_migration_standby_never_start(db, monkeypatch):
     cfg = db.get(FactoryConfig, 1)
     start = Mock(); monkeypatch.setattr(factory_service, 'start_run', start)
