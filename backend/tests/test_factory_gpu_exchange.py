@@ -1,3 +1,4 @@
+import json
 import socket
 from threading import Thread
 
@@ -104,7 +105,8 @@ def rig(tmp_path, monkeypatch):
         seed=3,
         fps=16,
     )
-    yield options, library / "港口/雨中", spool, calls
+    output = library / client.directory_name("港口", "project", {}) / client.directory_name("雨中", "shot", {})
+    yield options, output, spool, calls
     for t in threads:
         t.join(12)
         assert not t.is_alive()
@@ -120,6 +122,10 @@ def test_verified_render_replay_and_collision(rig, monkeypatch):
     monkeypatch.setattr(client, "encode", dummy_encode)
     saved = client.render_shot(**options)
     assert saved == output / "雨中.mp4"
+    assert output.name.startswith("shot-") and output.name.isascii()
+    assert output.parent.name.startswith("project-") and output.parent.name.isascii()
+    record = json.loads((output / client.MANIFEST).read_text())
+    assert (record["project"], record["title"]) == ("港口", "雨中")
     assert saved.read_bytes() == b"encoded"
     assert worker.pending(spool) == []
     assert not calls[0].exists()
@@ -130,6 +136,34 @@ def test_verified_render_replay_and_collision(rig, monkeypatch):
     with pytest.raises(wire.TransferError, match="校验失败"):
         client.render_shot(**options)
     assert len(calls) == 1
+
+
+def test_directory_aliases_and_old_receipt_reuse(rig, monkeypatch):
+    options, output, _, calls = rig
+    root = output.parent.parent
+    config = options["folder"] / "client.json"
+    config.write_text(json.dumps({
+        "library": str(root), "project_dirs": {"港口": "harbor"}, "shot_dirs": {"雨中": "rain-01"},
+    }))
+    monkeypatch.setattr(client, "encode", dummy_encode)
+    video = client.render_shot(**options)
+    assert video == root / "harbor/rain-01/雨中.mp4"
+    assert client.render_shot(**options) == video
+    legacy = root / "港口/雨中"
+    legacy.parent.mkdir()
+    video.parent.rename(legacy)
+    receipt = legacy / client.MANIFEST
+    data = json.loads(receipt.read_text())
+    del data["title"], data["project"]
+    receipt.write_text(json.dumps(data))
+    assert client.render_shot(**options) == legacy / "雨中.mp4"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("alias", ["../escape", "/tmp", ".hidden", "a b", "中文", 4])
+def test_bad_directory_alias_rejected(alias):
+    with pytest.raises(wire.TransferError):
+        client.directory_name("港口", "project", {"港口": alias})
 
 
 def test_bad_export_retains_only_result_then_retry_without_rerender(rig, monkeypatch):
@@ -198,9 +232,11 @@ def test_reject_arbitrary_release_paths(tmp_path):
         worker.release(tmp_path, "../foo", "0" * 64)
 
 
-def test_symlinked_destination_is_not_followed(rig):
+@pytest.mark.parametrize("legacy", [True, False])
+def test_symlinked_destination_is_not_followed(rig, legacy):
     options, output, spool, calls = rig
-    output.parent.symlink_to(spool, target_is_directory=True)
+    parent = output.parent.parent / "港口" if legacy else output.parent
+    parent.symlink_to(spool, target_is_directory=True)
     with pytest.raises(wire.TransferError, match="符号链接"):
         client.render_shot(**options)
     assert not calls

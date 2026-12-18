@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unicodedata
@@ -27,6 +28,18 @@ def label(value):
     ):
         raise wire.TransferError("项目或镜头名称无效，请用简短标题，不要填写路径")
     return name
+
+
+def directory_name(name, kind, aliases):
+    """Keep titles in the receipt and media filename, not in shell-unsafe paths."""
+    if not isinstance(aliases, dict):
+        raise wire.TransferError("目录别名应为名称到英文目录名的映射")
+    candidate = aliases.get(name, name)
+    if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,179}", candidate):
+        return candidate
+    if name in aliases:
+        raise wire.TransferError("目录别名必须以字母或数字开头，只可使用英文字母、数字、点、下划线和连字符")
+    return kind + "-" + wire.sha(name.encode("utf-8"))[:16]
 
 
 def reply(conn):
@@ -151,14 +164,17 @@ def file_names(name):
     return (FRAMES, FIRST, PROMPT, name + ".mp4")
 
 
-def verify_existing(destination, job, fps):
+def verify_existing(destination, job, fps, project, title):
     path = destination / MANIFEST
     if not path.is_file() or path.is_symlink():
         raise wire.TransferError("同名目录已有内容，无法覆盖")
     record = json.loads(path.read_text(encoding="utf-8"))
-    if record.get("job") != job or record.get("fps") != fps:
+    if (
+        record.get("job") != job or record.get("fps") != fps
+        or record.get("project", project) != project or record.get("title", title) != title
+    ):
         raise wire.TransferError("同名镜头参数不同，请另选镜头名称")
-    for name in file_names(destination.name):
+    for name in file_names(title):
         asset = destination / name
         if not asset.is_file() or asset.is_symlink() or wire.file_sha(asset) != record["files"].get(name):
             raise wire.TransferError("已有的本地文件校验失败，未覆盖或清除远端结果")
@@ -192,7 +208,7 @@ def receive_frames(conn, path, header, spec, job):
         raise wire.TransferError("回传校验未通过，未向算力端确认")
 
 
-def deliver(conn, spec, rgb, image, fps, destination, notify):
+def deliver(conn, spec, rgb, image, fps, destination, notify, project, title):
     job = wire.validate(spec)
     wire.send(conn, {"op": "render", "shot": spec})
     event = reply(conn)
@@ -212,15 +228,17 @@ def deliver(conn, spec, rgb, image, fps, destination, notify):
         image.save(bundle / FIRST)
         (bundle / PROMPT).write_text(spec["prompt"] + "\n", encoding="utf-8")
         notify("export")
-        encode(bundle / FRAMES, bundle / (destination.name + ".mp4"), spec, fps)
+        encode(bundle / FRAMES, bundle / (title + ".mp4"), spec, fps)
         hashes = {}
-        for name in file_names(destination.name):
+        for name in file_names(title):
             with (bundle / name).open("rb") as stream:
                 os.fsync(stream.fileno())
             hashes[name] = wire.file_sha(bundle / name)
         if hashes[FRAMES] != event["sha256"]:
             raise wire.TransferError("导出期间原始画面发生变化，未确认交付")
         record = dict(
+            project=project,
+            title=title,
             job=job,
             shot=spec,
             fps=fps,
@@ -301,12 +319,18 @@ def _request(folder, spec, project, title, fps, image, rgb, notify):
     root = Path(cfg["library"])
     if not root.is_absolute() or not root.is_dir():
         raise wire.TransferError("素材库不可用，未向算力端提交")
-    parent = root / project
-    if parent.is_symlink():
+    parent = root / directory_name(project, "project", cfg.get("project_dirs", {}))
+    destination = parent / directory_name(title, "shot", cfg.get("shot_dirs", {}))
+    # Older deployments stored both components verbatim. Never regenerate a
+    # previously delivered shot simply because the path convention changed.
+    legacy = root / project / title
+    if parent.is_symlink() or legacy.parent.is_symlink():
         raise wire.TransferError("项目目录不能是符号链接")
+    if not destination.exists() and not destination.is_symlink():
+        if legacy.exists() or legacy.is_symlink():
+            parent, destination = legacy.parent, legacy
     parent.mkdir(mode=0o700, exist_ok=True)
     wire.sync_dir(root)
-    destination = parent / title
     journal = folder / "requests"
     journal.mkdir(mode=0o700, exist_ok=True)
     ticket = journal / (job + ".json")
@@ -317,7 +341,7 @@ def _request(folder, spec, project, title, fps, image, rgb, notify):
         if ticket.is_symlink() or (ticket.exists() and json.loads(ticket.read_text()) != plan):
             raise wire.TransferError("此镜头有未确认的原始请求，请先按原参数恢复")
         if destination.exists():
-            record = verify_existing(destination, job, fps)
+            record = verify_existing(destination, job, fps, project, title)
             if ticket.exists():
                 # A lost ACK can be repeated without starting a new render.
                 with wire.open_link(folder, cfg) as conn:
@@ -332,7 +356,7 @@ def _request(folder, spec, project, title, fps, image, rgb, notify):
                         wire.save_json(saved, plan)
                         os.link(saved, ticket)
                         wire.sync_dir(journal)
-                deliver(conn, spec, rgb, image, fps, destination, notify)
+                deliver(conn, spec, rgb, image, fps, destination, notify, project, title)
         if ticket.exists():
             ticket.unlink()
             wire.sync_dir(journal)

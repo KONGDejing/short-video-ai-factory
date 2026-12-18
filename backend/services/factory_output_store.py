@@ -109,8 +109,12 @@ def persist(library, manifest, write_asset):
     title = manifest["title"]
     if not library.is_absolute() or not library.is_dir():
         raise wire.TransferError("归档库未挂载")
-    # The directory distinguishes revisions. Filenames retain the Chinese title.
-    final = library / (title + " · " + identity[:12])
+    # Keep the original language in filenames and receipts. Older archive
+    # directories must still verify without creating a second copy.
+    final = library / ("cut-" + identity[:16])
+    legacy = library / (title + " · " + identity[:12])
+    if not final.exists() and not final.is_symlink() and (legacy.exists() or legacy.is_symlink()):
+        final = legacy
     if final.is_symlink():
         raise wire.TransferError("归档目录不能为符号链接")
     if final.exists():

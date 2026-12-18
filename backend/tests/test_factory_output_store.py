@@ -55,6 +55,7 @@ def test_local_store_preserves_revisions_and_shares_duplicate_bytes(setup):
     assert first["state"] == "verified"
     assert store.archive(*args) == first
     (folder,) = library.iterdir()
+    assert folder.name == "cut-" + first["sha256"][:16]
     master = folder / "雨中试飞.mp4"
     assert master.samefile(folder / "快手发布版－雨中试飞.mp4")
     assert master.samefile(folder / "抖音发布版－雨中试飞.mp4")
@@ -67,6 +68,16 @@ def test_local_store_preserves_revisions_and_shares_duplicate_bytes(setup):
     assert first["sha256"] != second["sha256"]
     assert master.read_bytes() == b"sample video"
     assert len(list(library.iterdir())) == 2
+
+
+def test_preexisting_archive_uses_original_receipt(setup):
+    args, config, library = setup
+    wire.save_json(config / "sender.json", dict(factory_root=str(args[0]), library=str(library)))
+    saved = store.archive(*args)
+    old = library / (args[3] + " · " + saved["sha256"][:12])
+    next(library.iterdir()).rename(old)
+    assert store.archive(*args) == saved
+    assert list(library.iterdir()) == [old]
 
 
 def test_remote_copy_retried_with_matching_receipt(setup, monkeypatch):
