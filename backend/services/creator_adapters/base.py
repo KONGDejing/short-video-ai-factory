@@ -38,12 +38,12 @@ class BaseAdapter:
         """Save only the current unauthenticated login/QR view; return bool."""
         return False
 
-    def save_login_region(self, locator, path: Path):
+    def save_login_region(self, locator, path: Path, *, timeout=None):
         """Read the official QR at high resolution, without unrelated page UI."""
         if locator is None or not locator.is_visible():
             return False
-        locator.scroll_into_view_if_needed()
-        box = locator.bounding_box()
+        locator.scroll_into_view_if_needed(timeout=timeout)
+        box = locator.bounding_box(timeout=timeout)
         if not box or min(box["width"], box["height"]) < 100:
             return False
         session = self.context.new_cdp_session(self.page)

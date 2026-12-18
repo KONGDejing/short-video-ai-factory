@@ -51,7 +51,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
         for image in panel.locator(".YJz68tAT img, .YJz68tAT canvas, .YJz68tAT svg").all():
             if not image.is_visible():
                 continue
-            box = image.bounding_box()
+            box = image.bounding_box(timeout=1500)
             if not box or min(box["width"], box["height"]) < 100:
                 continue
             # A logo inside an empty QR box is not a scannable login code.
@@ -211,7 +211,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if state["authenticated"] or state["status"] != "waiting_scan" or not self._qr_ready(panel):
             return False
         region = self.visible([panel.locator(".YJz68tAT")])
-        return self.save_login_region(region, path)
+        return self.save_login_region(region, path, timeout=1500)
 
     def _dismiss_editor_tips(self):
         for name in ("完成", "我知道了"):

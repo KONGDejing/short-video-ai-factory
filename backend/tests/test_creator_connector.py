@@ -36,6 +36,45 @@ def _browser(monkeypatch, tmp_path):
     return browser, button
 
 
+def test_douyin_scan_replaces_qr_during_capture(monkeypatch, tmp_path):
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    browser, _ = _browser(monkeypatch, tmp_path)
+    del browser.inspect
+    browser.adapter.supports_prepare = browser.adapter.supports_publish = True
+    qr = connector.login_image_path('douyin')
+    qr.write_bytes(b'old')
+    browser.adapter.inspect.side_effect = [
+        {'status': 'waiting_scan', 'url': 'https://creator.douyin.com/'},
+        {'status': 'needs_verification', 'verification': {'kind': 'identity'},
+         'url': 'https://creator.douyin.com/'},
+    ]
+    browser.adapter.capture_login_image.side_effect = BrowserTimeout('QR panel detached')
+    state = browser.inspect()
+    assert state['state_code'] == 'needs_verification'
+    assert state['verification']['kind'] == 'identity'
+    assert state['session_active'] and not state['authenticated']
+    assert not state['qr_ready'] and not qr.exists()
+    browser.adapter.login.assert_not_called()
+
+
+def test_repeated_qr_timeout_hides_stale_image_and_keeps_session(monkeypatch, tmp_path):
+    from playwright.sync_api import TimeoutError as BrowserTimeout
+    browser, _ = _browser(monkeypatch, tmp_path)
+    del browser.inspect
+    browser.adapter.supports_prepare = browser.adapter.supports_publish = True
+    browser.adapter.page.url = 'https://creator.douyin.com/'
+    browser.adapter.inspect.return_value = {'status': 'waiting_scan'}
+    browser.adapter.capture_login_image.side_effect = BrowserTimeout('QR unavailable')
+    qr = connector.login_image_path('douyin')
+    qr.write_bytes(b'old')
+    state = browser.inspect()
+    assert browser.adapter.inspect.call_count == 3
+    assert state['state_code'] == 'network_error'
+    assert state['session_active'] and not state['authenticated']
+    assert not qr.exists() and not state['qr_ready']
+    browser.adapter.login.assert_not_called()
+
+
 def test_missing_prepared_item_proves_no_submission_attempt(monkeypatch, tmp_path):
     browser, button = _browser(monkeypatch, tmp_path)
     browser.prepared = None

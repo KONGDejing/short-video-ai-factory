@@ -581,12 +581,25 @@ class _Browser:
 
     def inspect(self):
         require_automation(self.platform)
-        from playwright.sync_api import Error as BrowserError
+        from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+        qr = login_image_path(self.platform)
+        qr_ready = False
         for attempt in range(3):
             try:
                 value = self.adapter.inspect()
+                if value.get('status') == 'waiting_scan' and not value.get('authenticated'):
+                    qr_ready = self.adapter.capture_login_image(qr) is True and qr.is_file()
                 break
             except BrowserError as exc:
+                # A successful scan can replace the QR while we capture it.
+                # Re-read the official page without refreshing the challenge.
+                if isinstance(exc, BrowserTimeout) and self.platform == 'douyin':
+                    qr.unlink(missing_ok=True)
+                    if attempt == 2:
+                        value = {'authenticated': False, 'status': 'network_error',
+                                 'error': '抖音登录窗口更新中，正在重新核验'}
+                        break
+                    continue
                 if 'Execution context was destroyed' not in str(exc):
                     raise
                 if attempt == 2:
@@ -598,16 +611,10 @@ class _Browser:
         name = value.get("display_name")
         if not isinstance(name, str) or len(name) > 60 or re.search(r"1[3-9]\d{9}", name):
             name = None
-        qr_ready = False
-        if authenticated or value.get("status") != "waiting_scan":
-            login_image_path(self.platform).unlink(missing_ok=True)
+        if qr_ready:
+            qr.chmod(0o600)
         else:
-            qr_ready = self.adapter.capture_login_image(login_image_path(self.platform)) is True
-            if qr_ready and login_image_path(self.platform).is_file():
-                login_image_path(self.platform).chmod(0o600)
-            else:
-                qr_ready = False
-                login_image_path(self.platform).unlink(missing_ok=True)
+            qr.unlink(missing_ok=True)
         code = value.get("status", "authenticated" if authenticated else "waiting_scan")
         labels = {"authenticated": "已登录", "waiting_scan": "等待扫码", "qr_expired": "二维码已过期",
                   "needs_verification": "需要官方验证", "network_error": "官方页面连接失败", "unknown": "等待核验", "refreshing": "正在刷新官方二维码"}
