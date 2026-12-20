@@ -68,6 +68,46 @@ def test_diagnostics_are_bounded():
         client.publication_control({}, {})
 
 
+def test_regular_publish_landing_keeps_all_editor_checks():
+    client = adapter()
+    client.page.url = HOME_URL + 'creator-micro/content/publish?enter_from=upload'
+    prepared = {'title': '定稿标题', 'item_id': 'video-1', 'ai_generated': True}
+    client._prepared_title = prepared['title']
+    client.require_publication_location = Mock()
+    client.require_download_permission = Mock()
+    title = client.page.get_by_placeholder.return_value.input_value
+    title.return_value = prepared['title']
+    with patch.object(client, 'visible', return_value=Mock()) as visible:
+        assert client.publication_control(prepared, prepared) is client.page.get_by_role.return_value
+        assert visible.call_count == 2
+        client.require_publication_location.assert_called_once_with(prepared)
+        client.require_download_permission.assert_called_once_with(prepared)
+        title.return_value = '另一条视频'
+        with pytest.raises(ValueError, match='标题'):
+            client.publication_control(prepared, prepared)
+        with pytest.raises(ValueError, match='官方发布表单'):
+            client.publication_control({'item_id': 'other'}, prepared)
+
+
+@pytest.mark.parametrize('url', [
+    HOME_URL + 'creator-micro/content/publish',
+    HOME_URL + 'creator-micro/content/publish?enter_from=upload&hotspot=another',
+    HOME_URL + 'creator-micro/content/publish?enter_from=upload&item_id=old',
+    HOME_URL + 'creator-micro/content/publish?enter_from=',
+    HOME_URL + 'creator-micro/content/publish?enter_from=upload&enter_from=other',
+    'https://example.org/creator-micro/content/publish?enter_from=upload',
+    'http://creator.douyin.com/creator-micro/content/publish?enter_from=upload',
+])
+def test_unverified_publish_landing_is_held(url):
+    client = adapter()
+    client.page.url = url
+    client._prepared_title = '定稿标题'
+    prepared = {'title': '定稿标题', 'item_id': 'video-1', 'ai_generated': True}
+    with pytest.raises(ValueError, match='官方发布表单'):
+        client.publication_control(prepared, prepared)
+    client.page.get_by_role.assert_not_called()
+
+
 def test_untrusted_domain_cannot_report_authenticated():
     client = adapter("退出登录")
     client.page.url = "https://creator.douyin.com.invalid/"

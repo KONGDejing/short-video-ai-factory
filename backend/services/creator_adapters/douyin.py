@@ -445,10 +445,20 @@ class Adapter(SubmissionWatch, BaseAdapter):
                 "message": "视频、文案、AI声明及禁止下载已核验，封面沿用平台视频画面，等待提交"}
 
     def publication_control(self, payload, prepared):
-        paths = {'/creator-micro/content/post/video'}
-        if getattr(self, '_verified_hotspot', None):
-            paths.add(HOT_UPLOAD)
-        if urlsplit(self.page.url).path not in paths:
+        address = urlsplit(self.page.url)
+        # Normal uploads also land on /publish with only an enter_from
+        # parameter. Keep hotspot and existing-item routes separate.
+        query = parse_qs(address.query, keep_blank_values=True)
+        normal_upload = (
+            set(query) == {'enter_from'} and len(query['enter_from']) == 1
+            and bool(query['enter_from'][0]) and bool(prepared.get('item_id'))
+            and prepared['item_id'] == payload.get('item_id')
+            and getattr(self, '_prepared_title', None) == prepared.get('title')
+        )
+        editor = address.path == '/creator-micro/content/post/video' or (
+            address.path == HOT_UPLOAD and (getattr(self, '_verified_hotspot', None) or normal_upload)
+        )
+        if address.scheme != 'https' or address.netloc != self.portal_host or not editor:
             raise ValueError("当前不是这条作品的官方发布表单，未点击提交")
         self.require_publication_location(prepared)
         if prepared.get("ai_generated") is not True:
