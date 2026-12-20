@@ -399,6 +399,11 @@ class Adapter(SubmissionWatch, BaseAdapter):
         if not any(topic.is_visible() for topic in topics.all()):
             raise ValueError('官方发布表单未核验到所选热点，未点击提交')
 
+    def _check_transfer_error(self):
+        # The re-upload control appears on a failed transfer as well.
+        if self.page.get_by_text("上传失败", exact=False).first.is_visible():
+            raise ValueError("抖音显示视频上传失败，未点击提交")
+
     def prepare(self, payload):
         self._verified_hotspot = None
         hotspot = (self._open_hot_topic_upload(payload) if 'hotspot_subjects' in payload
@@ -411,12 +416,13 @@ class Adapter(SubmissionWatch, BaseAdapter):
         title = self.page.get_by_placeholder("填写作品标题，为作品获得更多流量")
         title.wait_for(state="visible", timeout=90000)
         # The actual preview/re-upload control appears after the transfer ends.
-        # Large 1080p exports can still be transferring on a healthy, slower
-        # connection after three minutes. Keep the official completion gate,
-        # allowing roughly 384 KiB/s with a bounded twenty-minute wait.
+        # A 21 MiB clip was still transferring at 64% after three minutes.
+        # Allow slower uplinks while retaining the official completion gate
+        # and the twenty-minute cap.
         upload_timeout = min(1200000, max(180000,
-            int(Path(payload["video_path"]).stat().st_size * 1000 / (384 * 1024))))
+            int(Path(payload["video_path"]).stat().st_size * 1000 / (40 * 1024))))
         self.page.get_by_text("重新上传", exact=True).wait_for(state="visible", timeout=upload_timeout)
+        self._check_transfer_error()
         self._dismiss_editor_tips()
         title.fill(payload["title"])
         from services.factory_short_caption import caption_text
@@ -460,6 +466,7 @@ class Adapter(SubmissionWatch, BaseAdapter):
         )
         if address.scheme != 'https' or address.netloc != self.portal_host or not editor:
             raise ValueError("当前不是这条作品的官方发布表单，未点击提交")
+        self._check_transfer_error()
         self.require_publication_location(prepared)
         if prepared.get("ai_generated") is not True:
             raise ValueError("未记录本作品AI生成声明，未点击提交")

@@ -80,6 +80,7 @@ def test_permission_selects_observed_label_and_rechecks_controlled_state():
 
 def test_publish_cannot_get_submit_control_without_verified_download_permission():
     page = Mock(); page.url = 'https://creator.douyin.com/creator-micro/content/post/video'
+    page.get_by_text.return_value.first.is_visible.return_value = False
     page.get_by_placeholder.return_value.input_value.return_value = '定稿标题'
     client = Adapter(SimpleNamespace(pages=[page]))
     with patch.object(client, 'visible', return_value=Mock()), patch.object(client, 'require_publication_location'):

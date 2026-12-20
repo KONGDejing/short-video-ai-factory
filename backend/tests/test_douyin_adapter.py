@@ -14,6 +14,7 @@ def adapter(body="扫码登录"):
     page = Mock()
     page.url = HOME_URL
     page.locator.return_value.inner_text.return_value = body
+    page.get_by_text.return_value.first.is_visible.return_value = False
     client = Adapter(SimpleNamespace(pages=[page]))
     client._save_pending_dom = Mock()
     return client
@@ -66,6 +67,15 @@ def test_diagnostics_are_bounded():
     assert client._network[0]["sequence"] == 900
     with pytest.raises(ValueError, match="未点击提交"):
         client.publication_control({}, {})
+
+
+def test_failed_transfer_blocks_publish_even_if_reupload_is_visible():
+    client = adapter()
+    client.page.url = HOME_URL + 'creator-micro/content/post/video'
+    client.page.get_by_text.return_value.first.is_visible.return_value = True
+    with pytest.raises(ValueError, match='上传失败'):
+        client.publication_control({}, {})
+    client.page.get_by_role.assert_not_called()
 
 
 def test_regular_publish_landing_keeps_all_editor_checks():
@@ -185,7 +195,7 @@ def test_publish_requires_both_ai_flag_and_official_declaration(declaration_visi
 
 
 @pytest.mark.parametrize('selection_confirmed', [True, False])
-@pytest.mark.parametrize('file_bytes', [1, 300 * 1024 * 1024])
+@pytest.mark.parametrize('file_bytes', [1, 21 * 1024 * 1024, 300 * 1024 * 1024])
 def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration(selection_confirmed, file_bytes, tmp_path):
     client = adapter()
     client._dismiss_editor_tips = Mock()
@@ -217,8 +227,10 @@ def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration
         waits = client.page.get_by_text.return_value.wait_for.call_args_list
         upload_wait = next(c.kwargs['timeout'] for c in waits if c.kwargs.get('timeout', 0) >= 180000)
         assert 180000 <= upload_wait <= 1200000
+        if file_bytes == 21 * 1024 * 1024:
+            assert upload_wait >= 480000
         if file_bytes > 100 * 1024 * 1024:
-            assert upload_wait >= 600000
+            assert upload_wait == 1200000
 
 
 def test_beijing_proxy_does_not_imply_a_verified_work_location():
