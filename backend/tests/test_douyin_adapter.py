@@ -1,5 +1,6 @@
 """Login evidence must distinguish official QR pixels from placeholder logos."""
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -224,6 +225,11 @@ def test_prepare_waits_for_ai_radio_and_never_confirms_an_unselected_declaration
         selected_class = verify.return_value.to_have_class.call_args.args[0]
         assert selected_class.search('semi-radio semi-radio-checked')
         assert not selected_class.search('semi-radio semi-radio-unchecked')
+        terminal = next(c.args[0] for c in client.page.get_by_text.call_args_list
+                        if isinstance(c.args[0], re.Pattern))
+        assert terminal.search('上传失败，重新上传')
+        assert terminal.search('重新上传')
+        assert not terminal.search('上传中')
         waits = client.page.get_by_text.return_value.wait_for.call_args_list
         upload_wait = next(c.kwargs['timeout'] for c in waits if c.kwargs.get('timeout', 0) >= 180000)
         assert 180000 <= upload_wait <= 1200000

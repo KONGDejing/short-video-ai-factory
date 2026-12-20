@@ -421,7 +421,10 @@ class Adapter(SubmissionWatch, BaseAdapter):
         # and the twenty-minute cap.
         upload_timeout = min(1200000, max(180000,
             int(Path(payload["video_path"]).stat().st_size * 1000 / (40 * 1024))))
-        self.page.get_by_text("重新上传", exact=True).wait_for(state="visible", timeout=upload_timeout)
+        # A failed transfer renders a single combined message. Waiting for
+        # the exact success control alone would run out the full upload timer.
+        terminal = re.compile(r"^(?:重新上传|上传失败[，, ]*重新上传)$")
+        self.page.get_by_text(terminal).wait_for(state="visible", timeout=upload_timeout)
         self._check_transfer_error()
         self._dismiss_editor_tips()
         title.fill(payload["title"])
