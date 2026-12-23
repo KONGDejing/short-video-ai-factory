@@ -1,3 +1,5 @@
+接手本工程时先读 [START_HERE.md](START_HERE.md)。如存在本机交接记录 `.runtime/HANDOFF.md`，结合当前代码、运行状态与平台回执核对进度。
+
 # Repository security and delivery
 
 - The owner requires code changes to be pushed to GitHub after validation.
