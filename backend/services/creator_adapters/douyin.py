@@ -205,13 +205,31 @@ class Adapter(SubmissionWatch, BaseAdapter):
         self._diagnostics()
         return current
 
+    @staticmethod
+    def _login_pixels(png):
+        """Reject blank, logo-only and clipped captures without decoding login data."""
+        from io import BytesIO
+        from PIL import Image
+
+        with Image.open(BytesIO(png)) as image:
+            width, height = image.size
+            if min(width, height) < 100 or not .9 <= width / height <= 1.1:
+                return False
+            gray = image.convert('L')
+        w, h = width // 4, height // 4
+        for x, y in ((0, 0), (width - w, 0), (0, height - h)):
+            hist = gray.crop((x, y, x + w, y + h)).histogram()
+            if min(sum(hist[:110]), sum(hist[160:])) < w * h * .12:
+                return False
+        return True
+
     def capture_login_image(self, path: Path):
         state = self.inspect()
         panel = self._qr_panel()
         if state["authenticated"] or state["status"] != "waiting_scan" or not self._qr_ready(panel):
             return False
         region = self.visible([panel.locator(".YJz68tAT")])
-        return self.save_login_region(region, path, timeout=1500)
+        return self.save_login_region(region, path, timeout=1500, validate=self._login_pixels)
 
     def _dismiss_editor_tips(self):
         for name in ("完成", "我知道了"):

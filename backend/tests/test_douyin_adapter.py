@@ -264,3 +264,39 @@ def test_city_selection_records_real_official_control_and_is_rechecked_before_su
         control.locator.return_value.inner_text.return_value = '洛杉矶'
         with pytest.raises(ValueError, match='发生变化'):
             client.require_publication_location({'requested_publication_city': '北京'})
+
+
+def login_fixture(corners=0):
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+    image = Image.new('L', (180, 180), 255)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((70, 70, 110, 110), fill=0)
+    for x, y in [(6, 6), (140, 6), (6, 140)][:corners]:
+        draw.rectangle((x, y, x+30, y+30), fill=0)
+    data = BytesIO()
+    image.save(data, 'PNG')
+    return data.getvalue()
+
+
+@pytest.mark.parametrize('corners', [0, 2, 3])
+def test_login_capture_retries_clipped_retina_capture_and_checks_pixels(tmp_path, corners):
+    import base64
+    client = adapter()
+    session, region = Mock(), Mock()
+    client.context.new_cdp_session = Mock(return_value=session)
+    region.bounding_box.return_value = dict(x=10, y=20, width=180, height=180)
+    session.send.side_effect = [
+        {'cssLayoutViewport': dict(pageX=1, pageY=2), 'layoutViewport': dict(pageX=2, pageY=4)},
+        {'data': base64.b64encode(login_fixture(0))},
+    ]
+    region.screenshot.return_value = login_fixture(corners)
+    path = tmp_path / 'login.png'
+    saved = client.save_login_region(region, path, timeout=1500, validate=client._login_pixels)
+    session.detach.assert_called_once()
+    assert session.send.call_args.args[1]['clip']['x'] == 11
+    region.screenshot.assert_called_once_with(type='png', scale='css', timeout=1500)
+    assert saved == path.exists() == (corners == 3)
+    if saved:
+        assert path.read_bytes() == region.screenshot.return_value
+        assert path.stat().st_mode & 0o777 == 0o600

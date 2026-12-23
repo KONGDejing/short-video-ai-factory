@@ -38,7 +38,7 @@ class BaseAdapter:
         """Save only the current unauthenticated login/QR view; return bool."""
         return False
 
-    def save_login_region(self, locator, path: Path, *, timeout=None):
+    def save_login_region(self, locator, path: Path, *, timeout=None, validate=None):
         """Read the official QR at high resolution, without unrelated page UI."""
         if locator is None or not locator.is_visible():
             return False
@@ -48,14 +48,22 @@ class BaseAdapter:
             return False
         session = self.context.new_cdp_session(self.page)
         try:
-            viewport = session.send("Page.getLayoutMetrics")["layoutViewport"]
+            # Playwright's rectangle is in CSS pixels, even on Retina displays.
+            metrics = session.send("Page.getLayoutMetrics")
+            viewport = metrics.get("cssLayoutViewport") or metrics["layoutViewport"]
             screenshot = session.send("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": True,
                 "clip": {"x": box["x"] + viewport["pageX"], "y": box["y"] + viewport["pageY"],
                          "width": box["width"], "height": box["height"], "scale": 3}})
         finally:
             session.detach()
+        pixels = base64.b64decode(screenshot["data"])
+        if validate and not validate(pixels):
+            # Recompute the bounds after the login dialog has stopped moving.
+            pixels = locator.screenshot(timeout=timeout, type="png", scale="css")
+            if not validate(pixels):
+                return False
         temporary = Path(path).with_name(Path(path).name + ".tmp")
-        temporary.write_bytes(base64.b64decode(screenshot["data"]))
+        temporary.write_bytes(pixels)
         temporary.chmod(0o600)
         temporary.replace(path)
         return True

@@ -12,15 +12,111 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
+import stat
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = "short-video-ai-factory-beijing-proxy.service"
 PORT = 18791
 KUAISHOU_UNIT = "short-video-ai-factory-kuaishou-proxy.service"
 KUAISHOU_PORT = 18792
+
+# Only used by the isolated Douyin creator browser. Other requests keep the
+# system's routing policy, including the VPN and other creator platforms.
+DOUYIN_DOMAINS = (
+    'douyin.com', 'douyincdn.com', 'douyinvod.com', 'douyinpic.com', 'douyinstatic.com',
+    'bytedance.com', 'bytednsdoc.com', 'byteimg.com', 'bytegoofy.com', 'snssdk.com',
+    'zijieapi.com', 'yhgfb-cn-static.com', 'pstatp.com', 'toutiao.com', 'ibytedtos.com',
+)
+
+
+def douyin_destination(host):
+    name = host.lower().removesuffix('.')
+    if len(name) > 253 or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label)
+                              for label in name.split('.')):
+        return False
+    return any(name == root or name.endswith('.' + root) for root in DOUYIN_DOMAINS)
+
+
+def _mac_output(*args, timeout=2):
+    try:
+        return subprocess.check_output(
+            args, text=True, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'LC_ALL': 'C', 'HOME': '/var/empty'},
+            cwd='/', timeout=timeout,
+        ).strip()
+    except subprocess.SubprocessError as exc:
+        raise OSError('Wi-Fi network check failed') from exc
+
+
+def _check_direct_policy():
+    name = f'local.chinadirect.wifi-{os.getuid()}'
+    helper = Path('/Library/PrivilegedHelperTools') / name
+    try:
+        details = helper.lstat()
+    except FileNotFoundError:
+        if os.path.lexists(f'/Library/LaunchDaemons/{name}.plist'):
+            raise OSError('Wi-Fi routing helper unavailable')
+        return
+    if not stat.S_ISREG(details.st_mode) or details.st_uid or details.st_mode & 0o6022:
+        raise OSError('Untrusted Wi-Fi routing helper')
+    _mac_output(str(helper), '--allows-direct', timeout=1)
+
+
+def wifi_addresses(host, interface):
+    """Recheck the live DHCP configuration. Never inherit the service's secrets."""
+    if sys.platform != 'darwin' or not re.fullmatch(r'en[0-9]+', interface) or not douyin_destination(host):
+        raise ValueError('Invalid Douyin Wi-Fi destination or interface')
+    _check_direct_policy()
+    source = ipaddress.IPv4Address(_mac_output('/usr/sbin/ipconfig', 'getifaddr', interface))
+    if source.is_unspecified or source.is_loopback or source.is_multicast or source.is_link_local:
+        raise OSError('Wi-Fi has no usable address')
+    servers = _mac_output('/usr/sbin/ipconfig', 'getoption', interface, 'domain_name_server')
+    for value in servers.split()[:3]:
+        try:
+            server = ipaddress.IPv4Address(value)
+            if server.is_loopback or server.is_unspecified or server.is_multicast or server.is_reserved:
+                continue
+            route = _mac_output('/sbin/route', '-n', 'get', str(server))
+            if not any(line.split() == ['interface:', interface] for line in route.splitlines()):
+                continue
+            # A burst of browser requests can lose the first UDP response.
+            # Retry on this Wi-Fi resolver without consulting the default DNS.
+            answer = _mac_output('/usr/bin/dig', '+short', '+tries=2', '+time=2',
+                                 '-b', str(source), '@' + str(server), host.lower().rstrip('.') + '.', 'A',
+                                 timeout=5)
+        except (OSError, ipaddress.AddressValueError):
+            continue
+        addresses = []
+        for line in answer.splitlines():
+            try:
+                address = ipaddress.IPv4Address(line.strip())
+            except ipaddress.AddressValueError:
+                continue  # CNAME
+            if not address.is_global or address.is_multicast:
+                raise ValueError('Private destinations are not supported')
+            addresses.append(str(address))
+        if addresses:
+            return list(dict.fromkeys(addresses)), str(source)
+    raise OSError('No Wi-Fi DNS response for the creator portal')
+
+
+async def wifi_connection(address, port, interface, source):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setblocking(False)
+        # Darwin netinet/in.h. Some Python builds omit IP_BOUND_IF.
+        sock.setsockopt(socket.IPPROTO_IP, getattr(socket, 'IP_BOUND_IF', 25), socket.if_nametoindex(interface))
+        sock.bind((source, 0))
+        await asyncio.get_running_loop().sock_connect(sock, (address, port))
+        return await asyncio.open_connection(sock=sock, limit=65536)
+    except BaseException:
+        sock.close()
+        raise
 
 
 async def public_addresses(host, port):
@@ -47,10 +143,28 @@ async def relay(reader, writer):
 
 
 class Proxy:
-    def __init__(self, token, *, dial=asyncio.open_connection):
+    def __init__(self, token, *, dial=asyncio.open_connection, douyin_wifi=None):
         self.authorization = "Basic " + base64.b64encode(("factory:" + token).encode()).decode()
         self.capacity = asyncio.Semaphore(64)
         self.dial = dial
+        self.douyin_wifi = douyin_wifi
+
+    async def connect(self, host, port):
+        wifi = self.douyin_wifi
+        if wifi and douyin_destination(host):
+            addresses, source = await asyncio.wait_for(
+                asyncio.to_thread(wifi_addresses, host, wifi), timeout=15)
+        else:
+            wifi = None
+            addresses = await public_addresses(host, port)
+        for address in addresses[:4]:
+            try:
+                operation = (wifi_connection(address, port, wifi, source) if wifi
+                             else self.dial(address, port, limit=65536))
+                return await asyncio.wait_for(operation, timeout=15)
+            except OSError:
+                continue
+        raise OSError('Destination unavailable')
 
     async def handle(self, reader, writer):
         upstream = None
@@ -82,16 +196,7 @@ class Proxy:
                 raise ValueError("Only CONNECT is supported")
             host, port = destination(target)
             async with self.capacity:
-                addresses = await public_addresses(host, port)
-                for address in addresses[:4]:
-                    try:
-                        remote_reader, upstream = await asyncio.wait_for(
-                            self.dial(address, port, limit=65536), timeout=15)
-                        break
-                    except OSError:
-                        continue
-                if upstream is None:
-                    raise OSError("Destination unavailable")
+                remote_reader, upstream = await self.connect(host, port)
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await writer.drain()
                 connected = True
@@ -117,11 +222,27 @@ class Proxy:
                         pass
 
 
-async def serve(port):
-    token = os.environ.get("FACTORY_BEIJING_PROXY_TOKEN", "")
+def server_settings(port, platform):
+    values = {}
+    if sys.platform == 'darwin' and platform == 'douyin':
+        from dotenv import dotenv_values
+        path = ROOT / '.runtime/beijing-proxy.env'
+        if path.is_file():
+            values = dotenv_values(path, interpolate=False)
+    token = os.environ.get("FACTORY_BEIJING_PROXY_TOKEN", values.get("FACTORY_BEIJING_PROXY_TOKEN")) or ""
     if len(token) < 24:
         raise SystemExit("Private proxy credential is missing")
-    server = await asyncio.start_server(Proxy(token).handle, "127.0.0.1", port, limit=32768, backlog=64)
+    key = 'FACTORY_DOUYIN_WIFI_INTERFACE'
+    wifi = os.environ.get(key, values.get(key)) if platform == 'douyin' else None
+    if wifi and (sys.platform != 'darwin' or not re.fullmatch(r'en[0-9]+', wifi) or port == KUAISHOU_PORT):
+        raise SystemExit('Douyin Wi-Fi binding requires a dedicated macOS interface and port')
+    return token, wifi
+
+
+async def serve(port, platform=None):
+    token, wifi = server_settings(port, platform)
+    server = await asyncio.start_server(Proxy(token, douyin_wifi=wifi).handle,
+                                        "127.0.0.1", port, limit=32768, backlog=64)
     async with server:
         await server.serve_forever()
 
@@ -175,10 +296,12 @@ WantedBy=default.target
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--install", action="store_true")
-    parser.add_argument("--platform", choices=['kuaishou'])
+    parser.add_argument("--platform", choices=['douyin', 'kuaishou'])
     parser.add_argument("--port", type=int, default=PORT)
     arguments = parser.parse_args()
+    if arguments.install and arguments.platform == 'douyin':
+        parser.error('The macOS Douyin proxy runs in the foreground without --install')
     if arguments.install:
         install(arguments.platform)
     else:
-        asyncio.run(serve(arguments.port))
+        asyncio.run(serve(arguments.port, arguments.platform))
