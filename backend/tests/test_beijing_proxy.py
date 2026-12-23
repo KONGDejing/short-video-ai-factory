@@ -155,3 +155,15 @@ def test_only_matching_connections_use_the_wifi_socket(monkeypatch):
     default.assert_not_awaited()
     assert asyncio.run(handler.connect('example.org', 443)) == 'default'
     default.assert_awaited_once()
+
+
+def test_douyin_wifi_can_load_works_while_cdn_tunnels_are_open():
+    async def run():
+        ordinary = proxy.Proxy('fixture')
+        creator = proxy.Proxy('fixture', douyin_wifi='en9')
+        for _ in range(64):
+            await asyncio.wait_for(ordinary.capacity.acquire(), timeout=1)
+            await asyncio.wait_for(creator.capacity.acquire(), timeout=1)
+        assert ordinary.capacity.locked()
+        assert not creator.capacity.locked()
+    asyncio.run(run())

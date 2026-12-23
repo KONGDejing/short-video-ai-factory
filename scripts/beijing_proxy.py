@@ -145,7 +145,9 @@ async def relay(reader, writer):
 class Proxy:
     def __init__(self, token, *, dial=asyncio.open_connection, douyin_wifi=None):
         self.authorization = "Basic " + base64.b64encode(("factory:" + token).encode()).decode()
-        self.capacity = asyncio.Semaphore(64)
+        # The desktop creator portal uses many concurrent HTTP/1.1 CDN
+        # connections. Idle keep-alives must leave room for the works API.
+        self.capacity = asyncio.Semaphore(256 if douyin_wifi else 64)
         self.dial = dial
         self.douyin_wifi = douyin_wifi
 
