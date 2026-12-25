@@ -12,7 +12,7 @@ import html
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from services.factory_editorial_policy import is_space_story
+from services.factory_world_sources import WORLD_HOSTS
 
 FEED_URLS = (
     "https://openai.com/news/rss.xml",
@@ -79,18 +80,29 @@ ALLOWED_HOSTS = frozenset({
     "arxiv.org", "rss.arxiv.org", "export.arxiv.org", "www.ces.tech", "ces.tech", "www.mofcom.gov.cn",
     "feeds.bbci.co.uk", "www.bbc.co.uk", "www.bbc.com", "feeds.arstechnica.com", "arstechnica.com",
     "sumo048.github.io", "roboforpc.github.io", "ai4ce.github.io", "weirdlabuw.github.io", "zju3dv.github.io",
-})
+}) | frozenset(WORLD_HOSTS)
 MAX_BYTES = 2_000_000
 MAX_TEXT_CHARS = 6000
-NEWS_MAX_AGE_DAYS = 21
+NEWS_PRIMARY_DAYS = 7
+NEWS_MAX_AGE_DAYS = 14
+NEWS_MANUAL_DAYS = 30
 HTTP_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 USER_AGENT = "ShortVideoAIContentFactory/0.2 (official-source-research)"
 HF_OFFICIAL_ORGS = frozenset({"allenai", "nvidia", "google", "microsoft", "ibm",
                              "qwen", "meta-llama", "huggingface", "deepseek-ai", "zai-org"})
 
 
+def is_discovery_only(record):
+    """A lead must be verified separately before it can enter the evidence pool."""
+    return (bool(record.get("discovery_only") or record.get("manual_only"))
+            or record.get("evidence_scope") == "feed_lead"
+            or record.get("date_basis") == "feed_updated")
+
+
 def is_major_event(record):
     """Prioritize an official news lead; keywords do not establish its claims."""
+    if is_discovery_only(record):
+        return False
     return record.get('kind') == 'news' and bool(record.get('published_at')) and bool(re.search(
         r'CEO transition|resign(?:s|ed|ation)?|reinstat(?:es?|ed|ement)|independent.*board|investigation|recall|sanctions?|'
         r'export restrictions?|acquisition|lawsuit|辞职|卸任|复职|调查|召回|制裁|收购|诉讼',
@@ -123,9 +135,12 @@ def _fetch_url(url: str) -> tuple[str, str]:
 
 def _fetch_on_route(url: str, *, trust_env: bool) -> tuple[str, str]:
     current = _validated_url(url)
+    is_feed = urlsplit(current).path.lower().rstrip('/').endswith(
+        ('.rss', '.xml', '.rdf', '.atom', '/feed', '/rss'))
+    accept = ('application/rss+xml, application/atom+xml, application/xml, */*;q=0.8'
+              if is_feed else 'text/markdown, text/html;q=0.9, */*;q=0.8')
     with httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=False, trust_env=trust_env,
-                      headers={"User-Agent": USER_AGENT,
-                               "Accept": "text/markdown, text/html;q=0.9, */*;q=0.8"}) as client:
+                      headers={"User-Agent": USER_AGENT, "Accept": accept}) as client:
         for _ in range(5):
             with client.stream("GET", current) as response:
                 if response.is_redirect:
@@ -227,6 +242,37 @@ def _parse_date(value: str | None) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def _publication_age(published: datetime | None, now: datetime) -> int | None:
+    if not published or published.utcoffset() is None or now.utcoffset() is None or published > now:
+        return None
+    zone = ZoneInfo("Asia/Shanghai")
+    return (now.astimezone(zone).date() - published.astimezone(zone).date()).days
+
+
+def recent_publication(published: datetime | None, now: datetime, *, days=NEWS_MAX_AGE_DAYS) -> bool:
+    """Publication time only. Verify event and footage dates independently."""
+    age = _publication_age(published, now)
+    return type(days) is int and age is not None and 0 <= age < days <= NEWS_MANUAL_DAYS
+
+
+def publication_window(published: datetime | None, now: datetime) -> int | None:
+    """Inclusive Beijing calendar days: 1–7 first, 8–14 fallback, 15–30 manual."""
+    age = _publication_age(published, now)
+    if age is not None:
+        for cutoff in (NEWS_PRIMARY_DAYS, NEWS_MAX_AGE_DAYS, NEWS_MANUAL_DAYS):
+            if 0 <= age < cutoff:
+                return cutoff
+    return None
+
+
+def manual_lead(record: dict) -> dict:
+    """Retain only metadata. Older leads never supply evidence for an automatic order."""
+    fields = ("id", "url", "title", "kind", "published_at", "date_basis", "watch_company",
+              "publisher", "language", "region", "topic", "feed_url")
+    return {**{k: record[k] for k in fields if k in record},
+            "discovery_only": True, "manual_only": True}
+
+
 def _localname(tag: str) -> str:
     return tag.rsplit("}", 1)[-1].lower()
 
@@ -248,9 +294,8 @@ def _parse_feed(document: str, base_url: str, now: datetime) -> list[dict]:
                 link = child.get("href") or fields[key]
         published = _parse_date(fields.get("pubdate") or fields.get("published")
                                 or fields.get("date") or fields.get("updated"))
-        if not published or published < now - timedelta(days=NEWS_MAX_AGE_DAYS):
-            continue
-        if published > now + timedelta(hours=2):
+        window = publication_window(published, now)
+        if not window:
             continue
         try:
             url = _validated_url(urljoin(base_url, link))
@@ -267,22 +312,24 @@ def _parse_feed(document: str, base_url: str, now: datetime) -> list[dict]:
             continue
         excerpt, _ = _extract_text(fields.get("encoded") or fields.get("content")
                                    or fields.get("description") or fields.get("summary") or "")
-        records.append({"title": title, "url": url, "published_at": _iso(published),
-                        "excerpt": excerpt, "kind": "paper" if urlsplit(url).hostname == "arxiv.org" else "news"})
-    return records
+        record = {"title": title, "url": url, "published_at": _iso(published),
+                  "excerpt": excerpt, "kind": "paper" if urlsplit(url).hostname == "arxiv.org" else "news"}
+        records.append(manual_lead(record) if window == NEWS_MANUAL_DAYS else record)
+    return sorted(records, key=lambda r: r["published_at"], reverse=True)
 
 
 def _load_feed(url: str, now: datetime) -> tuple[list[dict], str | None]:
     try:
         document, final_url = _fetch_url(url)
         records = _parse_feed(document, final_url, now)
-        return records, None if records else f"{url}：最近 {NEWS_MAX_AGE_DAYS} 天没有可用的带日期条目"
+        return records, None if records else f"{url}：最近 {NEWS_MANUAL_DAYS} 天没有可用的带日期条目"
     except Exception as exc:
         return [], f"{url}：采集失败（{type(exc).__name__}）"
 
 
 def _load_source(record: dict) -> tuple[dict | None, str | None]:
-    warning = None
+    if is_discovery_only(record):
+        return None, "该条目仅供发现选题，尚未核验原文及日期"
     try:
         document, url = _fetch_url(record["url"])
         text, page_title = _extract_text(document)
@@ -290,11 +337,8 @@ def _load_source(record: dict) -> tuple[dict | None, str | None]:
         if len(text) < 200:
             raise ValueError("source page does not contain enough readable text")
     except Exception as exc:
-        text = record.get("excerpt", "")
-        if len(text) < 200:
-            return None, f"{record['url']}：正文不可用（{type(exc).__name__}）"
-        url, title = record["url"], record["title"]
-        warning = f"{url}：正文不可用，本次仅使用官方 RSS 摘录"
+        # RSS excerpts and secondary summaries are discovery metadata only.
+        return None, f"{record['url']}：正文不可用（{type(exc).__name__}）"
     return {
         "id": hashlib.sha256(url.encode("utf-8")).hexdigest()[:20],
         "title": title,
@@ -304,7 +348,7 @@ def _load_source(record: dict) -> tuple[dict | None, str | None]:
         "text": text[:MAX_TEXT_CHARS],
         "kind": record["kind"],
         **{key: record[key] for key in ("popularity", "evidence_scope") if key in record},
-    }, warning
+    }, None
 
 
 def _load_daily_papers(now):
@@ -314,20 +358,26 @@ def _load_daily_papers(now):
         entries = json.loads(document)
         if not isinstance(entries, list):
             raise ValueError("invalid paper feed")
-        records = []
+        records, manual = [], []
         for entry in entries[:80]:
             paper = entry.get("paper", {})
             identifier = paper.get("id", "")
             published = _parse_date(paper.get("publishedAt"))
-            if not re.fullmatch(r"\d{4}\.\d{4,5}", identifier) or not published or not now - timedelta(days=21) <= published <= now:
+            window = publication_window(published, now)
+            if not re.fullmatch(r"\d{4}\.\d{4,5}", identifier) or not window:
                 continue
             votes = paper.get("upvotes")
-            records.append({"title": paper.get("title", ""), "url": "https://arxiv.org/abs/" + identifier,
+            row = {"title": paper.get("title", ""), "url": "https://arxiv.org/abs/" + identifier,
                 "published_at": _iso(published), "kind": "paper", "excerpt": paper.get("summary", ""),
                 "evidence_scope": "论文原始摘要或所取得原文；预印本不等于同行评审，不从AI生成摘要补造实验细节",
                 "popularity": {"source": "Hugging Face Daily Papers", "url": "https://huggingface.co/papers/" + identifier,
-                               "upvotes": votes if type(votes) is int and votes >= 0 else None, "observed_at": _iso(now)}})
-        return sorted(records, key=lambda r: r["popularity"]["upvotes"] or 0, reverse=True)[:6], None
+                               "upvotes": votes if type(votes) is int and votes >= 0 else None, "observed_at": _iso(now)}}
+            if window == NEWS_MANUAL_DAYS:
+                manual.append(manual_lead(row))
+            else:
+                records.append((window, -(row["popularity"]["upvotes"] or 0), row))
+        records.sort(key=lambda item: item[:2])
+        return [r for _, _, r in records[:6]] + manual[:6], None
     except Exception as exc:
         return [], f"AI论文发现源暂不可用（{type(exc).__name__}）；不编造热门论文"
 
@@ -358,13 +408,19 @@ def _load_equipment_leads(now):
                 published = datetime.strptime(row['dateTime'], '%Y-%m-%d %H:%M').replace(tzinfo=ZoneInfo('Asia/Shanghai')).astimezone(timezone.utc)
             except (ValueError, TypeError, KeyError):
                 continue
-            if not now - timedelta(days=NEWS_MAX_AGE_DAYS) <= published <= now:
+            window = publication_window(published, now)
+            if not window:
                 continue
             found[url] = {'title': title, 'url': url, 'kind': 'news', 'published_at': _iso(published),
                           'equipment_lead': True,
                           'airshow_lead': '航展' in title or '航展' in str(description),
                           'evidence_scope': '央视公开装备报道；按原文区分试验、展会演示与正式应用，尚未核验或下载对应视频'}
-        return sorted(found.values(), key=lambda row: row['published_at'], reverse=True)[:8], None
+            if window == NEWS_MANUAL_DAYS:
+                found[url] = manual_lead(found[url])
+        ordered = sorted(found.values(), key=lambda row: row['published_at'], reverse=True)
+        automatic = [row for row in ordered if not row.get('manual_only')]
+        manual = [row for row in ordered if row.get('manual_only')]
+        return automatic[:8] + manual[:8], None
     except Exception as exc:
         return [], f'央视装备与机器人新闻索引暂不可用（{type(exc).__name__}）；不虚报取得原片'
 
@@ -372,7 +428,7 @@ def _load_equipment_leads(now):
 def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), hot_topics=()) -> dict:
     """Return official source excerpts and transparent acquisition warnings.
 
-    Output is ``{"sources": [...], "warnings": [...]}``. Source fields are
+    Output separates ``sources``, ``manual_leads``, and ``warnings``. Source fields are
     ``id/title/url/published_at/fetched_at/text/kind``. Limit is capped at 24.
     Recent news and evergreen documents are fetched with four bounded workers.
     An empty result is a real failure and is never replaced by invented news.
@@ -442,7 +498,7 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
                     match = re.search(r"(?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}", text[:1600])
                     if match:
                         published = datetime.strptime(match[0], "%B %d, %Y").replace(tzinfo=timezone.utc)
-                if not published or not now - timedelta(days=NEWS_MAX_AGE_DAYS) <= published <= now + timedelta(hours=2) or len(text) < 200:
+                if not recent_publication(published, now, days=NEWS_MANUAL_DAYS) or len(text) < 200:
                     warnings.append(f"{url}：未取得近期明确日期和足够正文，不当作新模型公告")
                     continue
                 record = {"id": hashlib.sha256(final.encode()).hexdigest()[:20], "url": final,
@@ -457,13 +513,19 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
         warnings.append(f"{model_index}：大模型官方索引发现未完成（{type(exc).__name__}）")
 
     seen: set[str] = set()
-    recent: list[dict] = []
-    for record in sorted(candidates, key=lambda row: row["published_at"], reverse=True):
+    windows = {NEWS_PRIMARY_DAYS: [], NEWS_MAX_AGE_DAYS: []}
+    manual = []
+    for record in sorted(candidates, key=lambda row: row.get("published_at") or "", reverse=True) + papers:
+        window = publication_window(_parse_date(record.get("published_at")), now)
+        if not window or record["url"] in seen:
+            continue
         if hashlib.sha256(record['url'].encode()).hexdigest()[:20] in covered_sources:
             continue
-        if record["url"] not in seen:
-            seen.add(record["url"])
-            recent.append(record)
+        seen.add(record["url"])
+        if window == NEWS_MANUAL_DAYS:
+            manual.append(manual_lead(record))
+        elif not is_discovery_only(record):
+            windows[window].append(record)
 
     # Reserve most intake for dated news/papers rather than robot directories.
     # Interleave products, hardware and rotated paper projects, starting with
@@ -471,7 +533,7 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
     evergreen_slots = min(len(EVERGREEN_URLS), limit // 8)
     watch_count = min(len(WATCH_PAGES), limit // 12)
     content_slots = limit - evergreen_slots - watch_count
-    visual_count = min(len(VISUAL_SOURCE_URLS), content_slots, max(1, limit // 3))
+    visual_count = min(len(VISUAL_SOURCE_URLS), max(0, content_slots - 1), max(1, limit // 3))
     project_rows = [row for row in VISUAL_SOURCE_URLS if "论文作者" in row[0]]
     hardware_rows = [row for row in VISUAL_SOURCE_URLS if row not in project_rows and "机器人" in row[0]]
     product_rows = [row for row in VISUAL_SOURCE_URLS if row not in project_rows + hardware_rows]
@@ -485,38 +547,28 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
             if pools[index]:
                 visual_rows.append(pools[index].pop(0))
     discovery_slots = content_slots - visual_count
-    # Search model evolution actively each day, even when robot news is newer.
-    recent.sort(key=lambda row: (not is_major_event(row), not bool(model_pattern.search(row.get("title", "")))))
-    selected = []
-    # Owner's current focus: fresh equipment footage gets the first discovery
-    # slots. These are leads; the editor still verifies country and new facts.
-    selected.extend([row for row in recent if row.get('equipment_lead')
-                     and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources]
-                    [:min(3, discovery_slots)])
-    if hot_topics and len(selected) < discovery_slots:
-        from services.factory_douyin_topics import match_topic
-        matches = [(topic['rank'], row) for row in recent
-                   if row not in selected and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources
-                   and (topic := match_topic(hot_topics, [row.get('title')]))]
-        if matches:
-            selected.append(min(matches, key=lambda match: match[0])[1])
-    # Major dated company events must not lose all slots to papers/models.
-    selected.extend([row for row in recent if row not in selected and is_major_event(row)]
-                    [:min(2, discovery_slots - len(selected))])
-    if prefer_space:
-        # Reserve a small portion of the existing intake budget for space.
-        fresh_space = [row for row in recent if row["kind"] == "news" and row not in selected
-                       and is_space_story(row) and '/image-article/' not in urlsplit(row['url']).path
-                       and hashlib.sha256(row['url'].encode()).hexdigest()[:20] not in covered_sources]
-        fresh_space.sort(key=lambda row: row['published_at'], reverse=True)
-        selected.extend(fresh_space[:min(2, discovery_slots - len(selected))])
-    # Papers may supply background after news; they no longer reserve half of
-    # discovery capacity now that all three editors make accessible news.
-    selected.extend(r for r in recent if r['kind'] == 'news'
-                    and r["url"] not in {p["url"] for p in selected})
-    selected = selected[:discovery_slots]
-    selected.extend(p for p in papers if len(selected) < discovery_slots
-                    and p["url"] not in {r["url"] for r in selected})
+
+    def rank_window(rows):
+        # Apply editorial priorities within one age band. Even a major event in
+        # the second week cannot displace a first-week item.
+        news = [r for r in rows if r["kind"] == "news"]
+        news.sort(key=lambda r: (not is_major_event(r), not bool(model_pattern.search(r.get("title", "")))))
+        top = [r for r in news if r.get("equipment_lead")][:3]
+        if hot_topics:
+            from services.factory_douyin_topics import match_topic
+            matches = [(topic["rank"], r) for r in news if r not in top
+                       and (topic := match_topic(hot_topics, [r.get("title")]))]
+            if matches:
+                top.append(min(matches, key=lambda match: match[0])[1])
+        top.extend([r for r in news if r not in top and is_major_event(r)][:2])
+        if prefer_space:
+            space = [r for r in news if r not in top and is_space_story(r)
+                     and "/image-article/" not in urlsplit(r["url"]).path]
+            top.extend(sorted(space, key=lambda r: r["published_at"], reverse=True)[:2])
+        return top + [r for r in news if r not in top] + [r for r in rows if r["kind"] == "paper"]
+
+    recent = rank_window(windows[NEWS_PRIMARY_DAYS]) + rank_window(windows[NEWS_MAX_AGE_DAYS])
+    selected = recent[:discovery_slots]
     selected.extend({"title": title, "url": url, "kind": "reference_index", "published_at": None,
                      "evidence_scope": "监测索引，仅用作线索；缺少原始公告或活动原文时不得据此写具体新规或当天现场"}
                     for title, url in WATCH_PAGES[:watch_count])
@@ -534,19 +586,24 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
             if warning:
                 warnings.append(warning)
 
-    # If a news page fails, try remaining docs; never repeat an attempted URL.
+    # Try remaining articles in age order before undated catalogues.
     attempted = {record["url"] for record in selected}
-    fallback = [{"title": title, "url": url, "kind": "evergreen", "published_at": None}
-                for title, url in EVERGREEN_URLS if url not in attempted]
-    fallback.extend(record for record in recent if record["url"] not in attempted)
+    fallback = [record for record in recent if record["url"] not in attempted]
+    fallback.extend({"title": title, "url": url, "kind": "evergreen", "published_at": None}
+                    for title, url in EVERGREEN_URLS if url not in attempted)
     if fallback and len(sources) < limit:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            # A bounded second batch compensates for inaccessible article pages.
-            for source, warning in pool.map(_load_source, fallback[:min(limit, 8)]):
-                if source:
-                    sources.append(source)
-                if warning:
-                    warnings.append(warning)
+            # A retry may fill the last slot with a current-week article.
+            # Do not request older articles speculatively in the same batch.
+            pending = fallback[:min(limit, 8)]
+            while pending and len(sources) < limit:
+                count = min(4, limit - len(sources))
+                for source, warning in pool.map(_load_source, pending[:count]):
+                    if source:
+                        sources.append(source)
+                    if warning:
+                        warnings.append(warning)
+                pending = pending[count:]
     unique: dict[str, dict] = {source["url"]: source for source in sources}
     result = list(unique.values())[:limit]
     if len(result) < limit:
@@ -557,6 +614,6 @@ def collect_sources(limit: int = 12, *, prefer_space=False, covered_sources=(), 
                      and model_pattern.search(s.get("title", ""))]
     if not model_sources:
         warnings.append("大模型每日主动检索未取得可用近期原始公告；记录缺口，不用机器人或应用题材冒充大模型进展")
-    return {"sources": result, "warnings": warnings, "large_model_search": {
+    return {"sources": result, "manual_leads": manual[:limit], "warnings": warnings, "large_model_search": {
         "attempted": True, "official_feeds": list(FEED_URLS), "additional_index": model_index,
         "max_additional_articles": 2, "source_ids": model_sources, "status": "found" if model_sources else "gap"}}

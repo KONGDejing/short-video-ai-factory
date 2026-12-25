@@ -70,7 +70,7 @@ for _edit_role in ("producer", "producer2", "producer3"):
 EDIT_REVIEW_INSTRUCTION = '只审核arrangement与available_assets描述是否匹配口播：对象、动作、时序必须一致，不能用街头人物证明机器人能力，不能在原片音频被静音时声称观众听到了模型音频效果。允许解释、限制、观点配同主题演示，但不得声称该画面证明了未经演示的结论；至少3个不同素材，口播应完整覆盖。素材描述不能证明质量数值或亲测结果；不声称直接看过视频。仍输出相同approved/score/issues/reason结构。 输出 {"approved":true,"score":90,"issues":[],"reason":"审核依据"}。只检查口播与素材描述的搭配，不重新评判已通过的脚本事实。意见句、边界说明和后续预告允许使用同主题画面，不把它当作效果实验证据。'
 EDIT_REVIEW_INSTRUCTION += ' 论文任务以真实paper_page原文为准，核对evidence_quote所在页能否支持当前口播；必须展示标题作者、方法图和实验依据。其他论文背景或AI画面不能代替本篇原文。同一视频不得重复动作片段或重复回放论文页。仅文本核对不能宣称看过成片。'
 
-INSTRUCTIONS["researcher3"] = """你是小影3的专属素材研究员。只依据提供的原始来源建立资料交接单，优先中国国防科技、航空航天和国产装备的新进展及相关人物、机构新闻；国外事件需说明与国内产业、科技或生活的具体关系。逐项写可证实事实、source_id和逐字evidence_quote（12–240字符），说明事件日期、原始演示或历史背景、不能据此推出的结论。负面争议必须保留说法归属，展会过期资料不能称今天现场。素材尚未下载不得声称已入库或已看片。输出 {"facts":[{"claim":"","source_id":"已有id","evidence_quote":"原文逐字摘录"}],"event_date":"来源未注明时写未确认","visual_requests":[{"source_id":"已有id","needed_picture":"需要核对的实际对象与动作"}],"limitations":"明确资料缺口或不能推出的结论"}。不满足事实要求就返回空facts，由程序阻止制作。"""
+INSTRUCTIONS["researcher3"] = """你是小影3的专属素材研究员。只依据提供的原始来源建立资料交接单，优先中国国防科技、航空航天和国产装备的新进展及相关人物、机构新闻；国外事件需说明与国内产业、科技或生活的具体关系。逐项写可证实事实、source_id和逐字evidence_quote（12–240字符），说明事件日期、原始演示或历史背景、不能据此推出的结论。负面争议必须保留说法归属，展会过期资料不能称今天现场。素材尚未下载不得声称已入库或已看片。输出 {"facts":[{"claim":"","source_id":"已有id","evidence_quote":"原文逐字摘录"}],"event_date":"热点填写核实后的北京时间 YYYY-MM-DD，优先近7天，材料不足补近14天，15至30天另附selection_reason说明必要性，超过30天或日期无法确认时返回空 facts","visual_requests":[{"source_id":"已有id","needed_picture":"需要核对的实际对象与动作"}],"limitations":"明确资料缺口或不能推出的结论"}。不满足事实要求就返回空facts，由程序阻止制作。"""
 DIRECTOR_HOOK_INSTRUCTION = """老周对真实粉丝增长负责。为这一条内容设计两个不同开场备选，只改变开场方式；选择一个，说明观众收益、本条怎样兑现、首镜头需要展示什么证据、持续关注的价值。开场8–40字，优先真实动作或结果，必要时用具体短问题；不可捏造数字、冲突、现场经历或留答案到关注后。只使用给定sources，不得新增未经核实事实。输出 {"hooks":["开场A","开场B"],"selected":0,"viewer_value":"","payoff":"本条将完整回答什么","opening_visual":"首镜头对应的真实证据","follow_value":"持续提供什么","source_ids":["已有id"],"experiment":"只改变开场方式，同平台同系列同发布后时长比较；样本不足不判断有效"}。selected是0或1。"""
 INSTRUCTIONS["writer"] += "\n若brief.engagement_plan存在，hook必须原样采用老周选中的开场；正文兑现payoff并提供payoff_excerpt（正文中回答核心问题的连续原话）。结尾先讲完内容，再用一句关注提醒承接长期价值，可自然补一句有帮助就点个赞，不反复催促或强要三连。"
 INSTRUCTIONS["reviewer"] += "\n有engagement_plan时核查选中开场是否有来源、正文payoff_excerpt是否真正兑现承诺；不能只因字段齐全通过。确认关注提醒自然、有实际长期价值。"
@@ -224,7 +224,7 @@ observed_picture（至少4字，具体说明这帧中实际可见的内容）。
 看不到的结果不能推断，抽帧不能证明全程或性能。无抽帧又未经核看的镜头（reviewed 为 false）只当待查线索。
 preview_only 仅供研究和定位镜头，成片须另找合格高清原片。不要把地面试验、模拟动画说成真实现场。
 只交 JSON 对象，包含以下字段
-event_date（未证实可写时间待核），description（至少40字，具体描述发生了什么和观众能看到的细节），limitations（证据边界），
+event_date（热点必须填北京时间 YYYY-MM-DD，核对事件、原件和画面，优先近7天，材料不足补近14天，15至30天限仍有价值的关键补充并附selection_reason，禁止更早材料，其他题材未证实可写时间待核），description（至少40字，具体描述发生了什么和观众能看到的细节），limitations（证据边界），
 facts（2至8条不同事实，每项为 {role:"current"或"history",source_id,claim,evidence_quote}，至少一条 current。
 evidence_quote 原样截取来源 text 中连续12至240字符，不翻译不加省略号。历史项另填 when，逐字引用该段中的时间或阶段词），
 history_gap（没有可核实的历史项时必须具体填写），
@@ -258,3 +258,14 @@ for _editor in EDITOR_IDS:
 EDIT_REVIEW_INSTRUCTION += """
 结合 evidence_use 与 research_shots 逐段检查动作、条件和新旧时间。镜头必须展示所讲的具体变化，
 无对应原片的段落不能冒称现场。指出有问题的那句原话和镜头。"""
+
+INSTRUCTIONS["researcher"] += """
+热点采编先找首发。查发布会、公告附件、议会表决、行业数据和当事人的公开原话。
+写清最新动作、原始发布者、首次公开时间、与上次报道相比的实质增量及可核实的原始链接。
+原文、发言、画面分开核对日期，优先近7天，材料不足补查近14天。第15至30天只作有理由的精选补充。
+没有一手依据、超过30天或仅发现转载时，不交付为热点。只报告实际查到的内容，缺项明确标待查。"""
+INSTRUCTIONS["researcher3"] += """
+热点采编独立复核。用事件所在地语言追踪另一方原话、现场记录、原始文件、更正和有力反证。
+区分发生日与发稿日、书面回应与现场发言、立法进度与实际生效。合并同源转载。
+在 limitations 说明新增事实、反证和不能推出的结论。不把检索线索写成证据。
+材料不足时返回缺口，未核到一手消息则返回空 facts。"""

@@ -70,7 +70,7 @@ def test_failed_top_links_are_replaced_by_further_verified_leads(monkeypatch):
         checked.append(row['url'])
         if row['url'].endswith('/0'):
             return None, 'First article unavailable'
-        return {**row, 'text': 'Verified original body', 'id': row['url']}, None
+        return {**row, 'text': 'Verified original body', 'id': row['url'], 'published_at': now.isoformat()}, None
     monkeypatch.setattr(intake, '_article', article)
     result = intake.collect_company_news(limit=2)
     assert len(result['sources']) == 2
@@ -106,8 +106,48 @@ def test_undated_major_headline_is_checked_first_but_never_accepted_without_body
     checked = []
     def article(row, now):
         checked.append(row['title'])
-        return (None, 'Missing original body') if 'IPO' in row['title'] else ({**row, 'text': 'Actual original report'}, None)
+        return ((None, 'Missing original body') if 'IPO' in row['title']
+                else ({**row, 'text': 'Actual original report', 'published_at': now.isoformat()}, None))
     monkeypatch.setattr(intake, '_article', article)
     result = intake.collect_company_news(limit=1)
     assert checked[0] == 'Company IPO roadshow'
     assert len(result['sources']) == 1 and 'IPO' not in result['sources'][0]['title']
+
+
+def test_company_candidates_fetch_prior_week_only_on_shortfall(monkeypatch):
+    monkeypatch.setattr(research, '_utcnow', lambda: NOW)
+    monkeypatch.setattr(intake, 'COMPANY_SOURCES', [('one', 'feed', 'fixture')])
+    records = [{'url': f'https://openai.com/news/{day}', 'kind': 'news', 'published_at': day,
+                'title': 'Ordinary release' if day == '2026-11-13' else 'Test CEO transition'}
+               for day in ('2026-11-04', '2026-11-13', '2026-10-23', '2026-10-01')]
+    monkeypatch.setattr(intake, '_candidates', lambda entry, now: ('one', records, None))
+    checked = []
+    def fetch(url):
+        checked.append(url)
+        return '<main>' + 'Verified article text. ' * 20 + '</main>', url
+    monkeypatch.setattr(research, '_fetch_url', fetch)
+    first = intake.collect_company_news(limit=1)
+    assert checked == [records[1]['url']]
+    assert first['sources'][0]['url'] == records[1]['url']
+    assert [r['url'] for r in first['manual_leads']] == [records[2]['url']]
+    full = intake.collect_company_news(limit=3)
+    assert [r['url'] for r in full['sources']] == [records[1]['url'], records[0]['url']]
+    assert full['article_check_count'] == 2
+
+
+def test_index_date_is_checked_after_opening_undated_link(monkeypatch):
+    monkeypatch.setattr(research, '_utcnow', lambda: NOW)
+    monkeypatch.setattr(intake, 'COMPANY_SOURCES', [('one', 'index', 'fixture')])
+    records = [{'url': f'https://www.anthropic.com/news/{day}', 'title': 'Test release', 'kind': 'news'}
+               for day in ('2026-11-04', '2026-10-23', '2026-11-13')]
+    monkeypatch.setattr(intake, '_candidates', lambda entry, now: ('one', records, None))
+    def fetch(url):
+        date = url.rsplit('/', 1)[-1]
+        return f'<time datetime="{date}"></time><main>' + 'Article. ' * 30 + '</main>', url
+    monkeypatch.setattr(research, '_fetch_url', fetch)
+    result = intake.collect_company_news(limit=1)
+    assert result['sources'][0]['url'] == records[2]['url']
+    assert result['article_check_count'] == 3
+    [lead] = result['manual_leads']
+    assert lead['url'] == records[1]['url'] and lead['manual_only']
+    assert 'text' not in lead

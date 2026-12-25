@@ -1,6 +1,5 @@
 """Bounded first-party news discovery across the owner's overseas company pool."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
 from html.parser import HTMLParser
 import hashlib
 import json
@@ -96,13 +95,20 @@ def _candidates(entry, now):
             rows, warning = parser.rows, None
         except Exception as exc:
             rows, warning = [], f'{company}索引采集失败（{type(exc).__name__}）'
-    return company, rows[:MAX_LEADS_PER_COMPANY], warning
+    automatic = [r for r in rows if not r.get('manual_only')]
+    manual = [r for r in rows if r.get('manual_only')]
+    return company, automatic[:MAX_LEADS_PER_COMPANY] + manual[:MAX_LEADS_PER_COMPANY], warning
 
 
 def _article(record, now):
     from services.factory_research import (_fetch_url, _extract_text, _parse_date,
-                                           _iso, _load_source, NEWS_MAX_AGE_DAYS, MAX_TEXT_CHARS)
+                                           _iso, _load_source, is_discovery_only, recent_publication,
+                                           manual_lead, publication_window, NEWS_MANUAL_DAYS, MAX_TEXT_CHARS)
+    if is_discovery_only(record):
+        return None, '该条目仅供发现选题，尚未核验原文及日期'
     if record.get('published_at'):
+        if not recent_publication(_parse_date(record['published_at']), now):
+            return None, '自动采编只接受最近十四个自然日内的新闻'
         return _load_source(record)
     try:
         document, url = _fetch_url(record['url'])
@@ -111,12 +117,16 @@ def _article(record, now):
             published = _parse_date(mission.get('endDate'))
             paragraphs = [row['content'] for row in mission.get('paragraphs', []) if isinstance(row.get('content'), str)]
             text = '\n'.join(paragraphs)
-            if not published or not now - timedelta(days=NEWS_MAX_AGE_DAYS) <= published <= now or len(text) < 200:
+            window = publication_window(published, now)
+            if not window or len(text) < 200:
                 return None, 'SpaceX任务仍缺近期已发生日期和正式总结，未当作新事件'
             slug = mission.get('missionId')
             if not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9-]{1,100}', slug):
                 return None, 'SpaceX任务标识无效'
             page = 'https://www.spacex.com/launches/mission/?missionId=' + slug
+            if window == NEWS_MANUAL_DAYS:
+                return manual_lead({'kind': 'news', 'url': page, 'title': mission['title'],
+                                    'published_at': _iso(published)}), None
             return {'id': hashlib.sha256(page.encode()).hexdigest()[:20], 'url': page,
                 'document_url': url, 'title': mission['title'], 'text': text[:MAX_TEXT_CHARS],
                 'kind': 'news', 'published_at': _iso(published), 'publication_precision': 'date',
@@ -125,8 +135,12 @@ def _article(record, now):
         dates = re.findall(r'"datePublished"\s*:\s*"([^"\n]+)"', document, re.I)
         dates += re.findall(r'<time\b[^>]*datetime=["\']([^"\']+)', document, re.I)
         published = next((d for value in dates if (d := _parse_date(value))), None)
-        if not published or not now - timedelta(days=NEWS_MAX_AGE_DAYS) <= published <= now or len(text) < 200:
+        window = publication_window(published, now)
+        if not window or len(text) < 200:
             return None, f'{record["url"]}：未取得近期明确日期及正文，未当作新事件'
+        if window == NEWS_MANUAL_DAYS:
+            return manual_lead({**record, 'url': url, 'title': title or record['title'],
+                                'published_at': _iso(published)}), None
         return {'id': hashlib.sha256(url.encode()).hexdigest()[:20], 'url': url, 'title': title or record['title'],
                 'text': text[:MAX_TEXT_CHARS], 'kind': 'news', 'published_at': _iso(published), 'fetched_at': _iso(now)}, None
     except Exception as exc:
@@ -134,7 +148,9 @@ def _article(record, now):
 
 
 def collect_company_news(limit=18, search_hints=()):
-    from services.factory_research import _utcnow, is_major_event
+    from services.factory_research import (_utcnow, _parse_date, is_major_event, is_discovery_only,
+                                           manual_lead, publication_window, NEWS_PRIMARY_DAYS,
+                                           NEWS_MAX_AGE_DAYS, NEWS_MANUAL_DAYS)
     from services.factory_editorial_policy import matching_people
     if type(limit) is not int or not 1 <= limit <= MAX_ARTICLE_CHECKS:
         raise ValueError('新闻交接数量须为1–42')
@@ -161,24 +177,59 @@ def collect_company_news(limit=18, search_hints=()):
     candidates.sort(key=lambda row: (matches_press(row.get('title', '')),
                                      is_major_event(row) or bool(EVENT_LEAD.search(row.get('title', ''))),
                                      row.get('published_at') or ''), reverse=True)
-    seen = set(); first = []; rest = []
+    queues = {NEWS_PRIMARY_DAYS: [], NEWS_MAX_AGE_DAYS: []}
+    manual = {}
     for row in candidates:
-        (rest if row['watch_company'] in seen else first).append(row); seen.add(row['watch_company'])
-    selected = list({row['url']: row for row in first + rest}.values())[:MAX_ARTICLE_CHECKS]
-    sources = []; checked = 0
+        # An index link without a date needs an article check before ranking.
+        window = (publication_window(_parse_date(row['published_at']), now)
+                  if row.get('published_at') else NEWS_PRIMARY_DAYS)
+        if window == NEWS_MANUAL_DAYS:
+            manual[row['url']] = manual_lead(row)
+        elif window and not is_discovery_only(row):
+            queues[window].append(row)
+
+    def rotate(rows):
+        seen = set(); first = []; rest = []
+        for row in rows:
+            (rest if row['watch_company'] in seen else first).append(row)
+            seen.add(row['watch_company'])
+        return first + rest
+
+    sources, fallback = {}, {}
+    checked = 0
+    attempted = set()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        # Only issue the next small batch when prior links did not yield enough
-        # verified originals. Discovery breadth does not inflate LLM input.
-        while checked < len(selected) and len(sources) < limit:
-            batch = selected[checked:checked + min(4, limit - len(sources))]
-            for record, (source, warning) in zip(batch, pool.map(lambda row: _article(row, now), batch)):
-                checked += 1
-                if source:
-                    source['watch_company'] = record['watch_company'];source['watch_people'] = matching_people(source)
-                    if source['url'] not in {s['url'] for s in sources}:
-                        sources.append(source)
-                if warning: warnings.append(warning)
-    return {'sources': sources, 'warnings': warnings, 'company_checks': providers,
+        for band, rows in queues.items():
+            selected = list({r['url']: r for r in rotate(rows) if r['url'] not in attempted}.values())
+            index = 0
+            while index < len(selected) and checked < MAX_ARTICLE_CHECKS:
+                needed = limit - len(sources) - (len(fallback) if band == NEWS_MAX_AGE_DAYS else 0)
+                if needed <= 0:
+                    break
+                batch = selected[index:index + min(4, needed, MAX_ARTICLE_CHECKS - checked)]
+                index += len(batch)
+                checked += len(batch)
+                attempted.update(row['url'] for row in batch)
+                for record, (source, warning) in zip(batch, pool.map(lambda row: _article(row, now), batch)):
+                    if warning:
+                        warnings.append(warning)
+                    if not source:
+                        continue
+                    source['watch_company'] = record['watch_company']
+                    window = publication_window(_parse_date(source.get('published_at')), now)
+                    url = source['url']
+                    if window == NEWS_MANUAL_DAYS:
+                        manual[url] = manual_lead(source)
+                    elif window and not is_discovery_only(source):
+                        source['watch_people'] = matching_people(source)
+                        if window == NEWS_PRIMARY_DAYS:
+                            sources[url] = source
+                            fallback.pop(url, None)
+                        elif url not in sources:
+                            fallback[url] = source
+    articles = (list(sources.values()) + list(fallback.values()))[:limit]
+    options = [r for url, r in manual.items() if url not in sources and url not in fallback]
+    return {'sources': articles, 'manual_leads': options[:limit], 'warnings': warnings, 'company_checks': providers,
             'discovered_candidate_count': len(candidates), 'article_check_count': checked,
             'article_check_budget': MAX_ARTICLE_CHECKS,
             'checked_at': now.isoformat(), 'scope': '来源发现与事实线索；不代表热度、已看片或已完成视频'}

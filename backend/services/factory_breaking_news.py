@@ -48,9 +48,9 @@ def _known_events(db, now, *, include_orders=False):
 
 def _priority(source, now):
     from services.factory_distribution import TECH_LAUNCH
-    from services.factory_research import _parse_date, _validated_url, is_major_event
+    from services.factory_research import _parse_date, _validated_url, is_major_event, is_discovery_only
 
-    if (source.get('kind') != 'news' or not source.get('id') or not source.get('url')
+    if (is_discovery_only(source) or source.get('kind') != 'news' or not source.get('id') or not source.get('url')
             or len((source.get('text') or '').strip()) < 200):
         return None
     try:
@@ -92,7 +92,20 @@ def record_scan(db, now, result):
             title='每小时核查科技热点', acceptance='按公开来源记录本次巡检、发现的事件与证据。')
         db.add(watch)
     watch.due_at, watch.status = utc(now + INTERVAL), 'in_progress'
+    # Never promote unverified index entries into production orders.
+    world = result.get('world_discovery', {})
+    leads = []
+    for row in world.get('sources', []):
+        keys = event_keys(row)
+        if known & keys:
+            continue
+        known.update(keys)
+        leads.append({k: row[k] for k in ('id', 'title', 'url', 'publisher', 'language', 'region',
+                                         'topic', 'published_at', 'date_basis', 'discovery_only') if k in row})
     watch.evidence = {'checked_at': now.isoformat(), 'new_events': discovered,
+                      'directory_review': result.get('directory_review', {}),
+                      'manual_leads': [*result.get('manual_leads', []), *world.get('manual_leads', [])],
+                      'world_leads': leads, 'world_checks': world.get('provider_checks', []),
                       'source_count': len(result['sources']), 'warning_count': len(result.get('warnings', [])),
                       'press_lead_count': result.get('press_lead_count', 0),
                       'reference_lead_count': len(result.get('reference_leads', [])),
@@ -108,6 +121,8 @@ def scan_if_due(now=None):
     from services.factory_news_intake import collect_company_news
     from services.factory_research import _load_feed, _parse_date, _load_equipment_leads, _load_source
     from services.factory_resources import memory_state
+    from services.factory_world_sources import collect_world_sources
+    from services.factory_source_directory import desk_review
 
     now = now or datetime.now(timezone.utc)
     with SessionLocal() as db:
@@ -131,6 +146,8 @@ def scan_if_due(now=None):
     result = collect_company_news(limit=14, search_hints=reference_hints + headlines[:20])
     result['reference_leads'] = reference_leads
     equipment, warning = _load_equipment_leads(now)
+    result.setdefault('manual_leads', []).extend(row for row in equipment if row.get('manual_only'))
+    equipment = [row for row in equipment if not row.get('manual_only')]
     result['warnings'].extend([warning] if warning else [])
     # The index supplies discovery/date only; verify the article before work.
     verified = []
@@ -144,6 +161,10 @@ def scan_if_due(now=None):
     result['sources'].extend(verified)
     result['equipment_source_count'] = len(verified)
     result['press_lead_count'] = len(headlines)
+    result['world_discovery'] = collect_world_sources(now=now)
+    result['directory_review'] = desk_review(now)
+    result['warnings'].extend(result['directory_review']['warnings'])
+    result['warnings'].extend(result['world_discovery']['warnings'])
     result['warnings'].extend(warning for _, warning in feeds if warning)
     with SessionLocal() as db:
         return record_scan(db, now, result)

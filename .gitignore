@@ -79,3 +79,8 @@ migration-manifest.json
 
 # Docker
 docker-compose.override.yml
+
+# Local newsroom directory and workbook. Keep operational datasets off Git.
+/采编资料/全球信源10000.csv
+/采编资料/全球信源10000.xlsx
+/采编资料/最新一手线索.csv

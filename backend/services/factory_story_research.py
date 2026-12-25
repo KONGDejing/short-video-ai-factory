@@ -224,6 +224,7 @@ def validate_research(packet, sources, primary_ids, clips):
                          "needed_picture": _text(row, "needed_picture"), "clip": shot})
     return {"version": 1, "facts": facts, "visual_requests": requests,
             "description": _text(packet, "description", 40), "event_date": packet["event_date"],
+            **({"selection_reason": packet["selection_reason"]} if packet.get("selection_reason") else {}),
             "limitations": packet["limitations"],
             "history_gap": "" if "history" in roles else _text(packet, "history_gap", 8)}
 

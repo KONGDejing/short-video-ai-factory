@@ -103,10 +103,14 @@ def test_director_hook_contract_requires_evidence_and_in_script_payoff():
 
 
 def test_newsroom_handoff_rejects_invented_evidence_and_index_pages():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
     from services.factory_newsroom import validate_packet
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
     source={'id':'s','url':'https://www.ces.tech/example','kind':'news','text':'This is the actual original statement, including its boundaries.'}
+    source["published_at"] = now.isoformat()
     packet={'facts':[{'source_id':'s','claim':'一个有限的已确认事实','evidence_quote':'This is the actual original statement'}],
-            'event_date':'未确认', 'limitations':'缺少可下载视频，不称已取得现场素材',
+            'event_date':now.date().isoformat(), 'limitations':'缺少可下载视频，不称已取得现场素材',
             'visual_requests':[{'source_id':'s','needed_picture':'对应本条事实的官方演示'}]}
     assert validate_packet(packet,[source]) == packet
     with pytest.raises(ValueError):validate_packet(packet,[{**source,'kind':'reference_index'}])

@@ -1087,10 +1087,10 @@ def _write_and_review(run_id, item_id):
             brief = _topic_handoff(run_id, item_id, owner, brief, sources)
         sources = [*sources, *brief.get("research_background_sources", [])]
     elif owner == "producer3" and not brief.get("research_packet"):
-        from services.factory_newsroom import validate_packet
+        from services.factory_newsroom import is_newsroom_story, validate_packet
         emit(run_id, "researcher3", "material_research", "小探3正在核对热点原文、事件日期与所需画面，交接给小影3")
         packet = call_agent(run_id, "researcher3", {"brief": brief, "sources": sources}, work_kind="initial")
-        validate_packet(packet, sources)
+        validate_packet(packet, sources, news=is_newsroom_story(brief) or brief.get("freshness") == "news")
         brief = {**brief, "research_packet": packet, "researcher_id": "researcher3"}
         _save_item(item_id, brief=brief)
         emit(run_id, "researcher3", "material_handoff", "已交付可追溯资料与画面需求；等待脚本定稿后逐句匹配实际素材", "completed", {"item_id": item_id, "packet": packet})

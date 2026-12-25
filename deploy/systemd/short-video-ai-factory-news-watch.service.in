@@ -1,0 +1,16 @@
+[Unit]
+Description=Short video newsroom public-source watch (collection only)
+StartLimitIntervalSec=10min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=@WORKSPACE@
+ExecStart=@WORKSPACE@/.venv/bin/python -B @WORKSPACE@/scripts/news_watch.py
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+NoNewPrivileges=true
+Nice=10
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=150s

@@ -1,0 +1,11 @@
+[Unit]
+Description=Read public newsroom sources every quarter hour
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+Persistent=true
+AccuracySec=2s
+Unit=short-video-ai-factory-news-watch.service
+
+[Install]
+WantedBy=timers.target

@@ -28,7 +28,8 @@ class ResearchTests(unittest.TestCase):
         fresh = [record(name, equipment_lead=True) for name in ['新舰艇', '新飞机', '新无人系统']]
         company = record('NVIDIA Announces Acquisition')
         papers = [record('New paper', kind='paper')]
-        with (patch.object(research, '_load_equipment_leads', return_value=([covered, *fresh], None)),
+        with (patch.object(research, '_utcnow', return_value=datetime(2026, 12, 9, tzinfo=timezone.utc)),
+              patch.object(research, '_load_equipment_leads', return_value=([covered, *fresh], None)),
               patch.object(research, '_load_feed', return_value=([company], None)),
               patch.object(research, '_load_daily_papers', return_value=(papers, None)),
               patch.object(research, '_fetch_url', side_effect=RuntimeError('unused index')),
@@ -92,7 +93,8 @@ class ResearchTests(unittest.TestCase):
     def test_equipment_lead_gets_a_slot_without_increasing_intake_budget(self):
         row = {'title': '人形机器人公开演示', 'url': 'https://military.cctv.com/robot.shtml',
                'kind': 'news', 'published_at': '2026-12-03T01:15:00Z', 'equipment_lead': True}
-        with (patch.object(research, '_load_equipment_leads', return_value=([row], None)),
+        with (patch.object(research, '_utcnow', return_value=datetime(2026, 12, 4, tzinfo=timezone.utc)),
+              patch.object(research, '_load_equipment_leads', return_value=([row], None)),
               patch.object(research, '_load_feed', return_value=([], None)),
               patch.object(research, '_load_daily_papers', return_value=([], None)),
               patch.object(research, '_fetch_url', side_effect=RuntimeError('unused index')),
@@ -192,7 +194,8 @@ class ResearchTests(unittest.TestCase):
         other = {**release, "url": "https://openai.com/news/new-model/",
                  "title": "OpenAI introduces a new model", "published_at": "2026-11-09T00:00:00Z"}
         board = [{"rank": 1, "title": "无关体育热点"}, {"rank": 4, "title": title}]
-        with (patch.object(research, "FEED_URLS", ["fixture-feed"]),
+        with (patch.object(research, "_utcnow", return_value=datetime(2026, 11, 10, tzinfo=timezone.utc)),
+              patch.object(research, "FEED_URLS", ["fixture-feed"]),
               patch.object(research, "_load_feed", return_value=([other, release], None)),
               patch.object(research, "_load_daily_papers", return_value=([], None)),
               patch.object(research, "_fetch_url", side_effect=RuntimeError("fixture index unavailable")),
