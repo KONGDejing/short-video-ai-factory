@@ -1,0 +1,12 @@
+[Unit]
+Description=Short video factory official review work
+
+[Service]
+Type=oneshot
+WorkingDirectory=@WORKSPACE@
+ExecStart=@WORKSPACE@/.venv/bin/python -B @WORKSPACE@/scripts/platform_review_watch.py work
+UMask=0077
+NoNewPrivileges=true
+Environment=PYTHONUNBUFFERED=1
+Nice=10
+TimeoutStartSec=80min

@@ -1,0 +1,11 @@
+[Unit]
+Description=Short video factory review scan
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+Persistent=true
+AccuracySec=3s
+Unit=short-video-ai-factory-review.service
+
+[Install]
+WantedBy=timers.target

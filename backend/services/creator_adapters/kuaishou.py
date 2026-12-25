@@ -306,17 +306,27 @@ class Adapter(SubmissionWatch, BaseAdapter):
             stage = '确认保存封面'
             self.page.get_by_role('button', name='确认', exact=True).click()
             tab.wait_for(state='hidden', timeout=180000)
+            # A first frame resembling the supplied cover can match before the
+            # portal swaps in its final crop. Pin only a stable matching image.
+            self.page.wait_for_timeout(1800)
             deadline = time.monotonic() + 40
             while time.monotonic() < deadline:
                 preview = self._cover_preview()
                 src = preview.get_attribute('src') if preview is not None else None
                 if (self._cover_upload_received and src
                         and self._matches_cover(preview, path)):
+                    pixels = self._cover_pixels_digest(preview)
+                    self.page.wait_for_timeout(950)
+                    settled = self._cover_preview()
+                    current = settled.get_attribute('src') if settled is not None else None
+                    if (not current or not self._matches_cover(settled, path)
+                            or self._cover_pixels_digest(settled) != pixels):
+                        continue
                     self._verified_cover = {
                         'status': 'applied', 'item_id': payload['item_id'],
                         'file_sha256': digest,
-                        'preview_sha256': hashlib.sha256(src.encode()).hexdigest(),
-                        'pixels_sha256': self._cover_pixels_digest(preview),
+                        'preview_sha256': hashlib.sha256(current.encode()).hexdigest(),
+                        'pixels_sha256': pixels,
                         'method': 'official_upload_tab_confirm_and_expected_image_match',
                     }
                     return dict(self._verified_cover)
