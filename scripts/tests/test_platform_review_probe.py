@@ -66,6 +66,16 @@ class ProbeTests(unittest.TestCase):
         records = list(probe._records("douyin", data, {DY["id"]}))
         self.assertEqual(probe._resolve("douyin", DY, [card(DY)], records)["status"], "unknown")
 
+    def test_douyin_self_only_audit_overrides_clear_flags(self):
+        # The portal can restrict visibility without changing user privacy flags.
+        label = "限制自己可见"
+        c, records = pair(label)
+        c["labels"].extend(["已发布", label])
+        row = probe._resolve("douyin", DY, [c], records)
+        self.assertTrue(row["identity_ok"])
+        self.assertEqual((row["status"], row["label"]), ("limited", label))
+        self.assertFalse(row.get("clear"))
+
     def test_link_and_no_private_text(self):
         data = {"share_info": {"share_url": "https://www.iesdouyin.com/share/video/" + DY["id"] + "/?a=0"},
                 "title": DY["title"], "audit_status": "审核中", "private": "private"}
