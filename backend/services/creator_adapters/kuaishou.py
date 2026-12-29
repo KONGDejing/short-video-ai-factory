@@ -316,7 +316,10 @@ class Adapter(SubmissionWatch, BaseAdapter):
                 if (self._cover_upload_received and src
                         and self._matches_cover(preview, path)):
                     pixels = self._cover_pixels_digest(preview)
-                    self.page.wait_for_timeout(950)
+                    # A 1080p local preview can stay unchanged for several
+                    # seconds before the portal returns its 720p rendition.
+                    # Sample across that transition before pinning the pixels.
+                    self.page.wait_for_timeout(9000 if pixels.startswith('1080x1920:') else 950)
                     settled = self._cover_preview()
                     current = settled.get_attribute('src') if settled is not None else None
                     if (not current or not self._matches_cover(settled, path)

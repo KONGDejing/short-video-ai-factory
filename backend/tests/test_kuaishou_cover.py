@@ -132,7 +132,8 @@ def test_expected_image_comparison_rejects_unreadable_canvas(tmp_path):
     assert Adapter._matches_cover(preview, path) is False
 
 
-def test_matching_first_frame_cannot_replace_the_final_cover_preview(tmp_path):
+@pytest.mark.parametrize('temporary', ['temporary', '1080x1920:' + 'b' * 64])
+def test_matching_first_frame_cannot_replace_the_final_cover_preview(tmp_path, temporary):
     client = object.__new__(Adapter)
     client.page = Mock()
     client.visible = Mock(return_value=None)
@@ -141,7 +142,7 @@ def test_matching_first_frame_cannot_replace_the_final_cover_preview(tmp_path):
     final.get_attribute.return_value = 'settled'
     client._cover_preview = Mock(side_effect=[original, final, final, final])
     client._matches_cover = Mock(return_value=True)
-    client._cover_pixels_digest = lambda p: 'temporary' if p is original else 'approved'
+    client._cover_pixels_digest = lambda p: temporary if p is original else 'approved'
     path = tmp_path / 'cover.png'
     path.write_bytes(b'cover fixture')
     chooser = Mock()
@@ -150,6 +151,8 @@ def test_matching_first_frame_cannot_replace_the_final_cover_preview(tmp_path):
     chooser.value.set_files.side_effect = lambda _: client._observe_cover_upload(response())
     result = client.set_cover({'item_id': 'a', 'cover_path': str(path)})
     assert result['pixels_sha256'] == 'approved'
+    if temporary.startswith('1080x1920:'):
+        client.page.wait_for_timeout.assert_any_call(9000)
     assert result['preview_sha256'] == hashlib.sha256(b'settled').hexdigest()
     chooser.value.set_files.assert_called_once_with(str(path))
 
