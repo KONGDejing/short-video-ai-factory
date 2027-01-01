@@ -226,10 +226,27 @@ def store_delivery(settings, manifest, files):
     return dict(state="verified", sha256=digest, files=len(manifest["assets"]))
 
 
+def _export_roots(configured):
+    roots = []
+    for raw in configured:
+        root = Path(raw)
+        roots.append(root)
+        if root.is_absolute() and root.name == "projects" and root.parent.name == ".runtime" and root.parent.is_dir():
+            for works in sorted(root.parent.glob("*/works")):
+                if (
+                    works.parent != root
+                    and not works.parent.name.startswith(".")
+                    and works.is_dir()
+                    and works.resolve() == works
+                ):
+                    roots.append(works)
+    return roots
+
+
 def save_cut(video, *, title=None, cover=None, audio=None, subtitles=None):
     """A user-selected master from a configured export area, never a directory walk."""
     settings = json.loads((CONFIG / "sender.json").read_text(encoding="utf-8"))
-    roots = [Path(p) for p in settings.get("export_dirs", [])]
+    roots = _export_roots(settings.get("export_dirs", []))
     paths = {"video_path": video, "cover_path": cover, "audio_path": audio, "subtitle_path": subtitles}
     files = {role: Path(path).absolute() for role, path in paths.items() if path}
     for path in files.values():

@@ -77,6 +77,22 @@ class Integration(unittest.TestCase):
         watch.store(folder / "douyin-removed.json", {"id": DID})
         self.assertFalse(watch.discover("douyin", 0))
 
+    def test_daily_runtime_works_discovery_and_pin(self):
+        folder = watch.PROJECTS.parent / "ai5_1231/works/ai1231-2/receipt"
+        ts = "2026-12-25T11:00:00+00:00"
+        watch.store(folder / "douyin-copy.json", {"title": T["title"], "caption": T["date"]})
+        watch.store(folder / "douyin-publish.json", dict(item_id=T["item"], status="submitted",
+                    hashes={"master.mp4": T["master"]}, platform="douyin", action="publish"))
+        watch.store(folder / "douyin-official-readback.json", dict(title=T["title"], title_visible=True,
+                    matched=1, checked_at=ts, public_url="https://www.douyin.com/video/" + DID,
+                    submission_confirmed=True))
+        watch.store(watch.LEDGERS / "douyin/submissions.json", {T["item"]: dict(status="submitted", submitted_at=ts)})
+        found = watch.discover("douyin", 0)
+        self.assertEqual(found, [dict(T, project="ai5_1231/works/ai1231-2", submitted=watch.stamp(ts))])
+        self.assertFalse(watch.protected(found[0], self.config))
+        (folder / (KEY + ".observe-only")).touch()
+        self.assertTrue(watch.protected(found[0], self.config))
+
     def test_explicit_owner_exception_and_receipt_pin(self):
         self.config.update(observe_only=[KEY])
         self.simulate()

@@ -65,6 +65,26 @@ def stamp(raw):
     return int(when.timestamp())
 
 
+def work_roots():
+    roots = [PROJECTS]
+    runtime = PROJECTS.parent
+    if PROJECTS.name == "projects" and runtime.is_dir():
+        for works in sorted(runtime.glob("*/works")):
+            if (works.parent != PROJECTS and not works.parent.name.startswith(".")
+                    and works.is_dir() and works.resolve() == works):
+                roots.append(works)
+    return roots
+
+
+def project_label(work_dir):
+    if work_dir.is_relative_to(PROJECTS):
+        return str(work_dir.relative_to(PROJECTS))
+    for root in work_roots()[1:]:
+        if work_dir.is_relative_to(root):
+            return str(work_dir.relative_to(PROJECTS.parent))
+    raise ValueError("工程目录不在监控范围内")
+
+
 def receipt(folder, site, ledger, since):
     report = load(folder / f"{site}-official-readback.json")
     publish = load(folder / f"{site}-publish.json")
@@ -87,24 +107,25 @@ def receipt(folder, site, ledger, since):
     dates = re.search(r"\b20\d\d\.\d\d\.\d\d\b", copy.get("caption", ""))
     return dict(site=site, id=uid, key=site + "-" + uid, item=key, title=title,
                 date=dates[0] if dates else "", submitted=submitted,
-                project=str(folder.parent.relative_to(PROJECTS)),
+                project=project_label(folder.parent),
                 master=publish.get("hashes", {}).get("master.mp4", ""))
 
 
 def discover(site, since):
     ledger = load(LEDGERS / site / "submissions.json")
     targets = {}
-    # Batch subprojects also publish into a receipt directory.
-    for pattern in ("*/receipt", "*/*/receipt"):
-        for folder in PROJECTS.glob(pattern):
-            if not folder.is_dir() or folder.resolve() != folder:
-                continue
-            try:
-                item = receipt(folder, site, ledger, since)
-            except (ValueError, TypeError, OSError, KeyError, AttributeError):
-                continue
-            if item:
-                targets[item["key"]] = item
+    # Batch subprojects and daily isolated works directories publish into a receipt directory.
+    for root in work_roots():
+        for pattern in ("*/receipt", "*/*/receipt"):
+            for folder in root.glob(pattern):
+                if not folder.is_dir() or folder.resolve() != folder:
+                    continue
+                try:
+                    item = receipt(folder, site, ledger, since)
+                except (ValueError, TypeError, OSError, KeyError, AttributeError):
+                    continue
+                if item:
+                    targets[item["key"]] = item
     return sorted(targets.values(), key=lambda t: t["submitted"], reverse=True)[:20]
 
 
@@ -139,8 +160,19 @@ def decide(target, prior, current, when):
 def protected(t, config):
     if t["key"] in config.get("observe_only", []):
         return True
+    rel = Path(t["project"])
+    parts = rel.parts
+    if (PROJECTS.name == "projects" and len(parts) >= 3 and not rel.is_absolute()
+            and not parts[0].startswith(".") and parts[0] != "projects" and parts[1] == "works"):
+        base = PROJECTS.parent / parts[0] / "works"
+        if not base.is_dir() or base.resolve() != base:
+            return True
+        folder = (PROJECTS.parent / rel).resolve()
+        return (not folder.is_relative_to(base) or (base.parent / "pause").exists()
+                or (folder / "pause").exists()
+                or (folder / "receipt" / (t["key"] + ".observe-only")).exists())
     folder = (PROJECTS / t["project"]).resolve()
-    return (not folder.is_relative_to(PROJECTS) or (folder / "pause").exists()
+    return (not folder.is_relative_to(PROJECTS.resolve()) or (folder / "pause").exists()
             or (folder / "receipt" / (t["key"] + ".observe-only")).exists())
 
 

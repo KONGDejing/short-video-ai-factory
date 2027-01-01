@@ -48,6 +48,24 @@ def test_store_is_opt_in_and_only_accepts_the_configured_factory(setup):
     assert not list(library.iterdir())
 
 
+def test_save_cut_allows_daily_runtime_works_sibling_of_projects(tmp_path, setup):
+    _, config, library = setup
+    runtime = tmp_path / ".runtime"
+    (runtime / "projects").mkdir(parents=True)
+    ep = runtime / "ai5_1231/works/ai1231-2/cinema"
+    ep.mkdir(parents=True)
+    video = ep / "master.mp4"
+    video.write_bytes(b"ep2 video")
+    raw_dir = runtime / "ai5_1231/media"
+    raw_dir.mkdir(parents=True)
+    raw = raw_dir / "raw.mp4"
+    raw.write_bytes(b"raw")
+    wire.save_json(config / "sender.json", dict(library=str(library), export_dirs=[str(runtime / "projects")]))
+    assert store.save_cut(video, title="第二期测试")["state"] == "verified"
+    with pytest.raises(wire.TransferError):
+        store.save_cut(raw)
+
+
 def test_local_store_preserves_revisions_and_shares_duplicate_bytes(setup):
     args, config, library = setup
     wire.save_json(config / "sender.json", dict(factory_root=str(args[0]), library=str(library)))
